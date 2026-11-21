@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+.DS_Store
+.vscode/
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.backup
+ingest_data_day1_backup.py
+ingest_data_day2_final.py
+schema_draft.sql
+day2_schema_actual.sql
+# Local API response samples
+api_samples/
