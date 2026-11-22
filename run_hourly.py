@@ -22,6 +22,14 @@ def main():
             f"Ingestion finished with exit code {result.returncode}",
             flush=True,
         )
+        if result.returncode == 0:
+            print("Ingestion cycle completed successfully", flush=True)
+        else:
+            print(
+                f"WARNING: Ingestion cycle failed "
+                f"with exit code {result.returncode}",
+                flush=True,
+            )
 
         elapsed = time.monotonic() - start_time
         wait_seconds = max(0, INTERVAL_SECONDS - elapsed)
