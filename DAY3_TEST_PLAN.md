@@ -1,11 +1,10 @@
-
 # Day 3 – Testing and Validation Plan
 
 **Project:** Great Britain Carbon Intensity and Weather Data Analysis
 
 **Day:** 3
 
-**Document Purpose:** Define the tests required to validate the PostgreSQL database, data ingestion pipeline, Docker deployment, and scheduled execution.
+**Document Purpose:** Define the tests required to validate the PostgreSQL database, data ingestion pipeline, Docker deployment, scheduled execution, scheduler reliability, and data persistence.
 
 ## 1. Testing Objectives
 
@@ -18,6 +17,9 @@ The objectives of Day 3 testing are to:
 5. Test Docker container startup and database connectivity.
 6. Verify data persistence after Docker container recreation.
 7. Verify scheduled ingestion execution and confirm that repeated runs do not create duplicate business keys.
+8. Verify that only one active `run_hourly.py` scheduler instance runs in the Docker deployment.
+9. Verify that Docker logs record scheduler success and failure events.
+10. Verify that the scheduler continues executing subsequent cycles after a controlled ingestion failure.
 
 ## 2. Testing Environment
 
@@ -26,11 +28,27 @@ The objectives of Day 3 testing are to:
 - **Containerization:** Docker and Docker Compose
 - **Data Sources:** Carbon Intensity API and Open-Meteo API
 - **SQL Validation File:** `validation_queries.sql`
+- **Database Schema File:** `schema.sql`
+- **Scheduler:** `run_hourly.py`
 - **Project Repository:** `gb-carbon-weather-analysis`
 
 **Execution Status:** Pending
 
 Tests will be executed after the team's Docker environment and scheduled ingestion pipeline are integrated.
+
+### 2.1 Known Logging Limitation
+
+Carbon Intensity and Generation Mix ingestion use the same `source_name = carbon_intensity` in the `ingestion_runs` table.
+
+This means that `source_name` alone does not distinguish Carbon Intensity ingestion from Generation Mix ingestion.
+
+During testing:
+
+- Review the relevant execution logs and pipeline behavior when identifying which ingestion operation was performed.
+- Do not assume that a successful `carbon_intensity` entry independently proves that both Carbon Intensity and Generation Mix ingestion succeeded.
+- Verify the corresponding records in the `carbon_intensity` and `generation_mix` tables.
+- Document any ambiguity caused by the shared source name.
+- Do not modify `schema.sql` or the database structure to address this known limitation.
 
 ## 3. SQL Validation Test Cases
 
@@ -40,6 +58,7 @@ All SQL validation queries are read-only and must be executed against the Postgr
 
 | Test ID | Test Case | Expected Result | Status |
 |---|---|---|---|
+| SQL-00 | Verify PostgreSQL connection | Connection succeeds and database name is displayed | Pending |
 | SQL-01 | Verify required database tables | All 8 required tables exist | Pending |
 | SQL-02 | Validate carbon intensity records | No invalid periods or negative values; nullable fields are reviewed | Pending |
 | SQL-03 | Validate generation mix records | No invalid percentages or periods | Pending |
@@ -48,7 +67,7 @@ All SQL validation queries are read-only and must be executed against the Postgr
 | SQL-06 | Validate carbon forecast snapshots | No missing or negative required values | Pending |
 | SQL-07 | Check duplicate business keys | 4 rows; all `duplicate_groups = 0` | Pending |
 | SQL-08 | Verify foreign key relationships | 7 expected relationships return PASS | Pending |
-| SQL-09 | Check database persistence | Record counts are compared before and after container recreation; record identity is also verified separately | Pending |
+| SQL-09 | Check database persistence | Record counts and selected record identifiers are compared before and after container recreation | Pending |
 | SQL-10 | Verify weather coverage | Exactly 3 rows; London, Manchester, and Edinburgh each return PASS | Pending |
 | SQL-11 | Validate ingestion run completion | Completed runs have valid finish times; running and failed runs are reviewed | Pending |
 | SQL-12 | Check referential integrity | 7 relationships; all `orphan_records = 0` | Pending |
@@ -61,17 +80,19 @@ All SQL validation queries are read-only and must be executed against the Postgr
 4. Execute the SQL validation queries.
 5. Compare the actual results with the expected results.
 6. Record the results and capture supporting evidence.
-7. Mark each test as Pass, Fail, Pending, or Blocked based on the observed results and execution conditions.
+7. Mark each test as Pass, Fail, Pending, Blocked, or Review based on the observed results and execution conditions.
 
 **Important Notes:**
 
 - Missing forecast or actual values may be allowed by the database schema and should be reviewed rather than automatically treated as failures.
 - Missing weather measurements should be documented and reviewed because the corresponding fields are nullable.
 - SQL-05 is an inspection query; successful execution does not mean all ingestion runs succeeded.
-- SQL-09 records table counts, but record counts alone do not prove that the same records were preserved.
+- SQL-05 results must be interpreted with the known shared `source_name` limitation.
+- SQL-09 includes a record-count query and a separate record-identity query. Selected record identifiers must be captured and compared before and after container recreation.
 - SQL-11 checks consistency between run status and timestamps. A correctly logged failed run does not indicate successful ingestion.
 - SQL-08 checks the seven expected foreign key relationships. It does not independently establish that no additional relationships exist.
 - No SQL test is marked as Pass until its actual result has been verified.
+- SQL validation alone does not verify scheduler process uniqueness or Docker log behavior. These are covered by integration tests.
 
 ## 4. Docker and Pipeline Integration Test Cases
 
@@ -82,11 +103,13 @@ The following tests will be performed after integrating the team's Python ingest
 | INT-01 | Docker Compose startup | Required services start successfully and remain operational | Pending |
 | INT-02 | PostgreSQL initialization | All 8 tables and required reference data are created in a fresh database | Pending |
 | INT-03 | Python-to-PostgreSQL connection | The Python ingestion service connects successfully to PostgreSQL | Pending |
-| INT-04 | Live API ingestion | Data is retrieved from the Carbon Intensity API and Open-Meteo API and stored successfully | Pending |
+| INT-04 | Live API ingestion | Carbon Intensity, Generation Mix, and Weather data are retrieved from the configured APIs and stored successfully | Pending |
 | INT-05 | Ingestion logging | Pipeline executions are recorded in `ingestion_runs` with appropriate statuses, timestamps, and counts | Pending |
 | INT-06 | Repeated ingestion and UPSERT | Reprocessing the same source records does not create duplicate business keys | Pending |
 | INT-07 | Scheduled ingestion | The configured scheduler triggers ingestion at the expected interval | Pending |
 | INT-08 | Data persistence | Previously stored records remain available after container recreation without deleting the database volume | Pending |
+| INT-09 | Prevent duplicate scheduler instances | Only one active `run_hourly.py` scheduler instance is running in the intended Docker deployment | Pending |
+| INT-10 | Scheduler logging and failure recovery | Docker logs show scheduler success and failure events, and a subsequent scheduled cycle executes after a controlled failure | Pending |
 
 ### 4.1 Integration Test Execution
 
@@ -96,23 +119,106 @@ The following tests will be performed after integrating the team's Python ingest
 4. Verify PostgreSQL initialization, including the eight tables and reference data.
 5. Confirm that Python connects to PostgreSQL using the configured environment variables.
 6. Execute or observe live API ingestion and inspect the resulting database records.
-7. Verify ingestion logs and repeat ingestion using the same source records to check UPSERT behavior.
-8. Observe scheduled executions and compare their timestamps with the configured interval.
-9. Record table counts and identifiers of selected existing records before container recreation.
-10. Stop and recreate the containers without deleting the PostgreSQL volume.
-11. Confirm that the selected records and their identifiers remain available after recreation.
-12. Document the actual results and supporting evidence.
+7. Verify Carbon Intensity, Generation Mix, and Weather ingestion separately using their corresponding database records and available logs.
+8. Verify ingestion logs and repeat ingestion using the same source records to check UPSERT behavior.
+9. Observe scheduled executions and compare their timestamps with the configured interval.
+10. Inspect the running Docker services and processes to verify that only one intended `run_hourly.py` scheduler instance is active.
+11. Review Docker logs to confirm that successful scheduler cycles are recorded.
+12. Coordinate a controlled ingestion failure test with the team without modifying the approved database schema or deleting existing data.
+13. Verify that the failure is visible in Docker logs.
+14. Verify that the scheduler remains operational and executes a subsequent scheduled cycle after the controlled failure.
+15. Record table counts and identifiers of selected existing records before container recreation.
+16. Stop and recreate the containers without deleting the PostgreSQL volume.
+17. Confirm that the selected records and their identifiers remain available after recreation.
+18. Recheck the active scheduler instance count after container recreation.
+19. Document the actual results and supporting evidence.
 
-### 4.2 Evidence Collection
+### 4.2 Scheduler-Specific Validation
+
+#### INT-07 – Scheduled Ingestion
+
+**Objective:** Verify that the configured scheduler executes ingestion at the expected interval.
+
+**Test Steps:**
+
+1. Confirm the configured scheduling interval.
+2. Observe scheduler execution through Docker logs and available ingestion records.
+3. Compare execution timestamps across scheduled cycles.
+4. Confirm that the observed execution timing is consistent with the configured schedule.
+
+**Expected Result:** Scheduled ingestion executes at the configured interval.
+
+**Status:** Pending
+
+#### INT-09 – Prevent Duplicate Scheduler Instances
+
+**Objective:** Verify that the Docker deployment does not run multiple unintended scheduler instances.
+
+**Test Steps:**
+
+1. Inspect the active Docker services and containers.
+2. Check the running processes associated with `run_hourly.py`.
+3. Confirm that only one intended scheduler instance is active.
+4. Recheck the scheduler instance count after container recreation.
+5. Record the observed process or container information as evidence.
+
+**Expected Result:** Only one intended `run_hourly.py` scheduler instance is active in the Docker deployment.
+
+**Status:** Pending
+
+**Important:** Finding only one scheduler script in the repository does not prove that only one scheduler process is running.
+
+#### INT-10 – Scheduler Logging and Failure Recovery
+
+**Objective:** Verify that scheduler success and failure events are visible in Docker logs and that scheduling continues after an ingestion failure.
+
+**Test Steps:**
+
+1. Observe a successful scheduled ingestion cycle.
+2. Check Docker logs for evidence of the successful execution.
+3. Coordinate a safe, controlled failure scenario with the team.
+4. Confirm that the failure is visible in Docker logs.
+5. Verify that the scheduler process remains operational or recovers as designed.
+6. Observe a subsequent scheduled execution after the failed cycle.
+7. Confirm that the subsequent execution is recorded in Docker logs.
+8. Record the observed behavior and supporting evidence.
+
+**Expected Result:**
+
+- Docker logs provide identifiable evidence of successful scheduler execution.
+- Docker logs provide identifiable evidence of a failed scheduler cycle.
+- A failure in one ingestion cycle does not permanently stop subsequent scheduled executions.
+- The scheduler executes a later cycle without requiring an unplanned manual restart.
+
+**Status:** Pending
+
+**Important Notes:**
+
+- The failure scenario must be coordinated with the team.
+- Do not intentionally damage the database, delete records, or remove the PostgreSQL volume.
+- Do not assume that the scheduler recovers automatically until the behavior has been observed.
+- A failed ingestion attempt may be correctly recorded as failed without indicating a database defect.
+- A subsequent scheduled execution must be observed; a configured schedule alone is insufficient evidence of recovery.
+
+### 4.3 Evidence Collection
 
 For each executed test, record:
 
 - Test ID
 - Execution date
 - Actual result
-- Status (Pass, Fail, Pending, or Blocked)
-- Evidence reference (screenshot, SQL output, or container log)
+- Status (Pass, Fail, Pending, Blocked, or Review)
+- Evidence reference (screenshot, SQL output, process inspection, or container log)
 - Notes about any errors or limitations
+
+**Additional Scheduler Evidence:**
+
+- Active scheduler process count
+- Relevant Docker container or service information
+- Successful scheduler execution log
+- Failed scheduler execution log
+- Subsequent scheduler execution log
+- Timestamps showing the sequence of scheduled cycles
 
 **Important Notes:**
 
@@ -132,8 +238,10 @@ The following table will be completed after the SQL validation and integration t
 
 | Test ID | Execution Date | Actual Result | Status | Evidence | Notes |
 |---|---|---|---|---|---|
-| SQL-01 to SQL-12 | Not executed | Not available | Pending | Not collected | Execute SQL validation queries |
-| INT-01 to INT-08 | Not executed | Not available | Pending | Not collected | Execute after team integration |
+| SQL-00 to SQL-12 | Not executed | Not available | Pending | Not collected | Execute all 13 SQL validation tests individually |
+| INT-01 to INT-08 | Not executed | Not available | Pending | Not collected | Execute the original 8 integration tests |
+| INT-09 | Not executed | Not available | Pending | Not collected | Verify scheduler instance count |
+| INT-10 | Not executed | Not available | Pending | Not collected | Verify Docker logs and recovery after a controlled failure |
 
 Each test will receive an individual result entry during execution, including its execution date, actual result, status, evidence reference, and relevant notes. The grouped rows above are planning placeholders only.
 
@@ -143,18 +251,23 @@ A test is considered successful only when its observed result satisfies the corr
 
 The acceptance criteria are:
 
-1. All eight required PostgreSQL tables exist.
-2. All seven expected foreign key relationships are present.
-3. Data validation identifies no values that violate the defined database constraints.
-4. No duplicate business keys or orphan records are detected.
-5. London, Manchester, and Edinburgh each have weather records.
-6. The ingestion pipeline successfully retrieves and stores data from the configured APIs.
-7. Ingestion runs are logged with appropriate statuses, timestamps, and record counts.
-8. Repeated ingestion does not create duplicate business keys.
-9. Docker services start successfully and the Python application connects to PostgreSQL.
-10. Scheduled ingestion runs at the configured interval.
-11. Previously stored database records remain available after container recreation without deleting the persistent volume.
-12. Supporting evidence is recorded for each completed test.
+1. PostgreSQL connection succeeds, and the connected database name is displayed.
+2. All eight required PostgreSQL tables exist.
+3. All seven expected foreign key relationships are present.
+4. Data validation identifies no values that violate the defined database constraints.
+5. No duplicate business keys or orphan records are detected.
+6. London, Manchester, and Edinburgh each have weather records.
+7. The ingestion pipeline successfully retrieves and stores data from the configured APIs.
+8. Ingestion runs are logged with appropriate statuses, timestamps, and record counts.
+9. Repeated ingestion does not create duplicate business keys.
+10. Docker services start successfully and the Python application connects to PostgreSQL.
+11. Scheduled ingestion runs at the configured interval.
+12. Previously stored database records remain available after container recreation without deleting the persistent volume.
+13. Actual results and supporting evidence are documented for every executed test.
+14. Only one intended `run_hourly.py` scheduler instance is active in the Docker deployment.
+15. Docker logs provide evidence of successful and failed scheduler executions.
+16. The scheduler executes a subsequent cycle after a controlled ingestion failure.
+17. The shared `source_name = carbon_intensity` limitation is documented and considered when interpreting Carbon Intensity and Generation Mix ingestion logs.
 
 Nullable values and failed ingestion attempts must be reviewed in context rather than automatically classified as database validation failures.
 
@@ -164,6 +277,7 @@ Nullable values and failed ingestion attempts must be reviewed in context rather
 - **Fail:** The actual result does not meet the expected result.
 - **Pending:** The test has not yet been executed.
 - **Blocked:** The test cannot be executed because a required component or dependency is unavailable.
+- **Review:** The result requires further inspection before a final Pass or Fail status can be assigned.
 
 ### 5.4 Defect Reporting
 
@@ -181,13 +295,25 @@ Failed tests must be reviewed and repeated after the relevant issue is resolved.
 
 ### 5.5 Final Testing Summary
 
-**Total Planned Tests:** 20
+**Total Planned Tests:** 23
 
-- SQL Validation Tests: 12
-- Docker and Pipeline Integration Tests: 8
+- SQL Validation Tests: 13
+- Docker and Pipeline Integration Tests: 10
 
 **Overall Status:** Pending
+
+**Known Limitation:** Carbon Intensity and Generation Mix share `source_name = carbon_intensity` in `ingestion_runs`. This limitation must be considered when interpreting ingestion logs and verifying the two ingestion operations separately.
 
 The final testing outcome will be documented after execution, evidence collection, and review of the observed results.
 
 No test is considered passed solely because its SQL query or configuration file has been written.
+
+## 6. Review and Coordination Notes
+
+- The approved `schema.sql` remains unchanged.
+- The original Day 3 SQL and integration tests are retained.
+- INT-09 and INT-10 are added based on team review feedback.
+- Scheduler testing must be coordinated with the team members responsible for Python integration and Docker configuration.
+- Existing Day 2 tests do not need to be repeated solely because these Day 3 documentation updates were made.
+- `validation_queries.sql` must be shared separately for review against the approved schema.
+- SQL query compatibility and integration test outcomes must be verified during execution.
