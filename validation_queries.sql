@@ -1,5 +1,14 @@
 -- Day 3: SQL Validation
 -- Project: Great Britain Carbon Intensity and Weather Data Analysis
+
+-- Test 00: Verify PostgreSQL Connection.
+-- Expected result: PostgreSQL connection is successful.
+
+SELECT
+    1 AS connection_test,
+    current_database() AS database_name,
+    current_timestamp AS connection_time;
+
 -- Test 01: Verify the eight required tables exist.
 -- Read-only validation.
 
@@ -245,6 +254,62 @@ SELECT
     COUNT(*) AS total_records
 FROM ingestion_runs
 
+ORDER BY table_name;
+-- Test 09-B: Verify Record Identity After Container Recreation.
+-- Capture selected record IDs before and after container recreation.
+-- Compare both results to confirm that the same records are preserved.
+-- Read-only validation.
+
+WITH all_record_ids AS (
+    SELECT
+        'carbon_intensity' AS table_name,
+        intensity_id AS record_id
+    FROM carbon_intensity
+
+    UNION ALL
+
+    SELECT
+        'generation_mix',
+        generation_id
+    FROM generation_mix
+
+    UNION ALL
+
+    SELECT
+        'weather_hourly',
+        weather_id
+    FROM weather_hourly
+
+    UNION ALL
+
+    SELECT
+        'carbon_forecast_snapshots',
+        snapshot_id
+    FROM carbon_forecast_snapshots
+
+    UNION ALL
+
+    SELECT
+        'ingestion_runs',
+        run_id
+    FROM ingestion_runs
+),
+ranked_ids AS (
+    SELECT
+        table_name,
+        record_id,
+        ROW_NUMBER() OVER (
+            PARTITION BY table_name
+            ORDER BY record_id
+        ) AS row_number
+    FROM all_record_ids
+)
+SELECT
+    table_name,
+    ARRAY_AGG(record_id ORDER BY record_id) AS sample_record_ids
+FROM ranked_ids
+WHERE row_number <= 10
+GROUP BY table_name
 ORDER BY table_name;
 -- Test 10: Verify weather data coverage for all three cities.
 -- Expected result: 3 rows, one for each city.
