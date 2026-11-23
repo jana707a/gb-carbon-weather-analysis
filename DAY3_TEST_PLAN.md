@@ -205,7 +205,7 @@ The following tests will be performed after integrating the team's Python ingest
 
 **Actual Result:** Run 4 recorded a failed Carbon API ingestion with the error `SIMULATED_API_FAILURE_TEST`. Runs 5–7 completed successfully after manual execution, confirming that ingestion could recover through manual reruns.
 
-**Evidence:** [06_Failure_Recovery_Run_History.png](evidence/Day3/06_Failure_Recovery_Run_History.png); supporting Docker logs and ingestion run records.
+**Evidence:** [06_Failure_Recovery_Run_History.png](evidence/06_Failure_Recovery_Run_History.png); supporting Docker logs and ingestion run records.
 
 **Limitation:** Automatic scheduler recovery after a failed scheduled cycle has not been verified and remains PENDING.
 
@@ -257,11 +257,11 @@ Statuses distinguish completed evidence from partial checks. A REVIEW is not a P
 | Test ID | Execution Date | Actual Result | Status | Evidence | Notes |
 |---|---|---|---|---|---|
 | SQL-00 | 2026-11-22/23 | Connection to gb_energy_test and gb_energy_project shown in logs | **PASS** | PDF §§3–4; terminal logs | Observed evidence; review cited reference |
-| SQL-01 | 2026-11-22/23 | Eight required tables listed in isolated test DB | **PASS** | evidence/Day3/03_Test_Database_Tables.png | Observed evidence; review cited reference |
+| SQL-01 | 2026-11-22/23 | Eight required tables listed in isolated test DB | **PASS** | evidence/03_Test_Database_Tables.png | Observed evidence; review cited reference |
 | SQL-02 | 2026-11-22/23 | Negative-value check reported zero; complete period/nullable checks not evidenced | **REVIEW** | Prior terminal outputs; verify full query | Needs remaining checks |
 | SQL-03 | 2026-11-22/23 | Invalid percentage check reported zero; invalid periods not evidenced | **REVIEW** | Prior terminal outputs | Needs remaining checks |
 | SQL-04 | 2026-11-22/23 | Missing/negative/direction checks reported zero; full query alignment needs review | **REVIEW** | Prior terminal outputs | Needs remaining checks |
-| SQL-05 | 2026-11-22/23 | Runs 1–7 inspected; run 4 intentional failure, 5–7 successes | **PASS** | evidence/Day3/06_Failure_Recovery_Run_History.png | Observed evidence; review cited reference |
+| SQL-05 | 2026-11-22/23 | Runs 1–7 inspected; run 4 intentional failure, 5–7 successes | **PASS** | evidence/06_Failure_Recovery_Run_History.png | Observed evidence; review cited reference |
 | SQL-06 | 2026-11-23 | 194 snapshots; 97 distinct intensity records; 2 distinct collection timestamps; 0 missing forecasts, 0 negative forecasts, and 0 missing timestamps | **PASS** | evidence/Day3/SQL-06_Snapshot_Validation.png | Executed on the isolated gb_energy_test database |
 | SQL-07 | 2026-11-22/23 | Three business-key duplicate queries returned zero; fourth query not evidenced | **REVIEW** | Prior terminal outputs | Needs remaining checks |
 | SQL-08 | 2026-11-23 | Seven expected FK relationships verified | **PASS** | evidence/Day3/SQL-08_Foreign_Keys.png | Executed on the isolated gb_energy_test database |
@@ -269,16 +269,16 @@ Statuses distinguish completed evidence from partial checks. A REVIEW is not a P
 | SQL-10 | 2026-11-22/23 | 48 records per city in ingestion logs; SQL city coverage query not evidenced | **REVIEW** | PDF §4; main collector logs | Needs remaining checks |
 | SQL-11 | Not verified | No verified completion timestamp consistency query | **PENDING** | None | Not executed |
 | SQL-12 | 2026-11-23 | All seven orphan-record checks returned zero orphan records | **PASS** | evidence/Day3/SQL-12_Orphan_Records.png | Executed on the isolated gb_energy_test database |
-| INT-01 | 2026-11-22/23 | db healthy and collector running | **PASS** | evidence/Day3/01_Main_Docker_Containers.png | Observed evidence; review cited reference |
-| INT-02 | 2026-11-22/23 | Fresh isolated DB created 8 tables; seeds 2 sources, 9 fuels, 3 locations | **PASS** | evidence/Day3/03_Test_Database_Tables.png; 04_Reference_Data.png | Observed evidence; review cited reference |
+| INT-01 | 2026-11-22/23 | db healthy and collector running | **PASS** | evidence/01_Main_Docker_Containers.png | Observed evidence; review cited reference |
+| INT-02 | 2026-11-22/23 | Fresh isolated DB created 8 tables; seeds 2 sources, 9 fuels, 3 locations | **PASS** | evidence/03_Test_Database_Tables.png; 04_Reference_Data.png | Observed evidence; review cited reference |
 | INT-03 | 2026-11-22/23 | Collector connected to gb_energy_test successfully | **PASS** | PDF §4; run logs | Observed evidence; review cited reference |
 | INT-04 | 2026-11-22/23 | Baseline carbon 97, generation 9, weather 144 | **PASS** | PDF §4 | Observed evidence; review cited reference |
-| INT-05 | 2026-11-22/23 | Success runs 1–3 and failed run 4 with error logged | **PASS** | evidence/Day3/06_Failure_Recovery_Run_History.png | Observed evidence; review cited reference |
+| INT-05 | 2026-11-22/23 | Success runs 1–3 and failed run 4 with error logged | **PASS** | evidence/06_Failure_Recovery_Run_History.png | Observed evidence; review cited reference |
 | INT-06 | 2026-11-22/23 | Repeated run used UPSERT with 0 inserted; duplicate-key SQL fourth query not evidenced | **REVIEW** | PDF §7; prior terminal outputs | Needs remaining checks |
 | INT-07 | 2026-11-22/23 | Two observed main-scheduler starts at 22:23:40Z and 23:23:40Z, second exit 0 | **PASS** | PDF §8; supplied collector logs | Observed evidence; review cited reference |
 | INT-08 | 2026-11-22/23 | Data counts and earlier run records survived down/up; record-identity comparison incomplete | **REVIEW** | Prior terminal outputs | Needs remaining checks |
-| INT-09 | 2026-11-22/23 | One run_hourly.py process observed; no cross-process lock tested | **REVIEW** | evidence/Day3/07_Active_Scheduler_Process.png | Needs remaining checks |
-| INT-10 | 2026-11-22/23 | Injected failure logged; manual recovery runs 5–7 succeeded. Automatic scheduler recovery after a failed cycle NOT tested | **REVIEW** | PDF §§5–7; evidence/Day3/06_Failure_Recovery_Run_History.png | Needs remaining checks |
+| INT-09 | 2026-11-22/23 | One run_hourly.py process observed; no cross-process lock tested | **REVIEW** | evidence/07_Active_Scheduler_Process.png | Needs remaining checks |
+| INT-10 | 2026-11-22/23 | Injected failure logged; manual recovery runs 5–7 succeeded. Automatic scheduler recovery after a failed cycle NOT tested | **REVIEW** | PDF §§5–7; evidence/06_Failure_Recovery_Run_History.png | Needs remaining checks |
 
 **INT-10 scope:** Manual Carbon API failure simulation and manual recovery are demonstrated. Automatic continuation of the hourly scheduler after a failed scheduled cycle remains **PENDING** as a separate sub-requirement.
 **Evidence provenance:** Retal’s isolated Docker test evidence and team-provided main Docker logs are differentiated in the PDF. Do not attribute team members’ runs to Retal.
@@ -332,14 +332,14 @@ If a test fails, record:
 Failed tests must be reviewed and repeated after the relevant issue is resolved.
 
 ### 5.5 Final Testing Summary
-
 **Total Planned Tests:** 23
-
+**Test Execution Summary:**
+- PASS: 12
+- REVIEW: 10
+- PENDING: 1
 - SQL Validation Tests: 13
 - Docker and Pipeline Integration Tests: 10
-
 **Overall Status:** Pending
-
 **Known Limitation:** Carbon Intensity and Generation Mix share `source_name = carbon_intensity` in `ingestion_runs`. This limitation must be considered when interpreting ingestion logs and verifying the two ingestion operations separately.
 
 The final testing outcome will be documented after execution, evidence collection, and review of the observed results.
