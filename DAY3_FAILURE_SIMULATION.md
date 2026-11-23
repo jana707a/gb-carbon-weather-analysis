@@ -4,10 +4,47 @@
 
 ## Safety checks
 
-1. Place the **exact tested** `compose.test.yaml` alongside the approved `Dockerfile`, `schema.sql`, and `ingest_data.py`. Do not change approved team code.
-2. Run `docker compose -f compose.test.yaml -p gb-carbon-weather-test config` and verify `db-test`, `collector-test`, `PGHOST=db-test`, `PGDATABASE=gb_energy_test`, a separate test volume, and no production volume mount. Do not publish database ports unnecessarily.
-3. Check `docker compose -f compose.test.yaml -p gb-carbon-weather-test ps` and ensure `db-test` is healthy. Do not run `docker compose down -v` against the main project.
+### Prerequisites
 
+The complete Docker test environment requires the approved `Dockerfile`, `compose.yaml`, and `.env.example` from Reema's integrated Docker version, together with the required project files. These files are not all included in the `feature/testing-docs` branch alone.
+
+Place the exact tested `compose.test.yaml` alongside the approved `Dockerfile`, `schema.sql`, and `ingest_data.py`. Do not modify approved team code.
+
+### Configure the test password (PowerShell)
+
+Set the test database password locally. Never include a real password in this document or commit `.env`.
+
+```powershell
+$secure = Read-Host "Enter test database password" -AsSecureString
+$env:TEST_PGPASSWORD = [System.Net.NetworkCredential]::new("", $secure).Password
+```
+
+### Validate and start the isolated test database
+
+Run the following commands from the directory containing `compose.test.yaml`:
+
+```powershell
+docker compose -f compose.test.yaml -p gb-carbon-weather-test config --quiet
+
+docker compose -f compose.test.yaml -p gb-carbon-weather-test up -d db-test
+
+docker compose -f compose.test.yaml -p gb-carbon-weather-test ps
+
+docker compose -f compose.test.yaml -p gb-carbon-weather-test exec db-test pg_isready -U gb_energy_test_user -d gb_energy_test
+```
+
+Verify that `db-test` reports `healthy` and PostgreSQL reports `accepting connections`.
+
+The test environment uses a separate Compose project named `gb-carbon-weather-test`, database `gb_energy_test`, service `db-test`, and a dedicated named volume. Verify that `collector-test` uses `PGHOST=db-test` and `PGDATABASE=gb_energy_test`, and that no production database volume is mounted.
+
+### Safety requirements
+
+- Use `collector-test` only for controlled manual failure simulation and recovery.
+- Do not start a second hourly scheduler during isolated testing.
+- Never point the failure simulation at the main project database.
+- Do not use `docker compose down -v` against the main project.
+- Do not remove the test volume during persistence testing.
+- Never commit `.env`, real credentials, or database volumes.
 ## Failure injection (one command, PowerShell)
 
 ```powershell
