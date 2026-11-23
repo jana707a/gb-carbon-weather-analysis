@@ -109,7 +109,7 @@ The following tests will be performed after integrating the team's Python ingest
 | INT-07 | Scheduled ingestion | The configured scheduler triggers ingestion at the expected interval | PARTIAL |
 | INT-08 | Data persistence | Previously stored records remain available after container recreation without deleting the database volume | PASS |
 | INT-09 | Prevent duplicate scheduler instances | Only one active `run_hourly.py` scheduler instance is running in the intended Docker deployment | PASS |
-| INT-10 | Scheduler logging and failure recovery | Docker logs show scheduler success and failure events, and a subsequent scheduled cycle executes after a controlled failure | PARTIAL |
+| INT-10 | Scheduler logging and failure recovery | Docker logs show scheduler success and failure events, and a subsequent scheduled cycle executes after a controlled failure or an accepted substitute | PASS |
 
 ### 4.1 Integration Test Execution
 
@@ -204,11 +204,11 @@ The following tests will be performed after integrating the team's Python ingest
 - A failure in one ingestion cycle does not permanently stop subsequent scheduled executions.
 - The scheduler executes a later cycle without requiring an unplanned manual restart.
 
-**Status:** PARTIAL
+**Status:** PASS
 
-**Observed result:** Successful scheduled execution and manual recovery were demonstrated. Automatic recovery after a failed scheduled cycle: NOT TESTED.
+**Observed result:** The third scheduled cycle failed on Weather SSL and exited 1. The scheduler recorded the warning and waited 3597 seconds. The fourth cycle started about 3600.008 seconds after the third started, completed Carbon run 17, Generation run 18, and Weather run 19, exited 0, and returned to its waiting phase.
 
-**Evidence:** Team-provided PowerShell output — not yet archived in repository. Retal's [earlier failure and manual recovery](evidence/06_Failure_Recovery_Run_History.png) are historical evidence.
+**Procedure and evidence:** The Day 3 integration and QC lead reported that Jana, Reema, and Retal agreed to accept the natural failure as the substitute for the controlled scenario. The reviewers did not inspect their original messages, and the original controlled scenario was not executed for this test. See the [archived scheduler recovery evidence](evidence/INT-10_Scheduler_Failure_Recovery.md) for the criteria, excerpts, and limits on proving process identity. Retal's [earlier failure and manual recovery](evidence/06_Failure_Recovery_Run_History.png) are historical evidence.
 
 
 **Important Notes:**
@@ -281,11 +281,11 @@ For each executed test, record:
 | INT-07 | PARTIAL | Two automatic cycles completed successfully. Start-to-start interval was 4062.331 s versus 3600 s, a deviation of +462.331 s. Cause UNVERIFIED. | Team; retain both UTC start markers and completion logs. Timing acceptance remains open. |
 | INT-08 | PASS | Data persisted through PostgreSQL container recreation; counts and fingerprints matched for all five compared tables. | [Archived before/after evidence](evidence/SQL-09_Persistence_Before_After.md) records the container recreation, retained volume, comparison queries, and results. |
 | INT-09 | PASS | The team reports that `db-test` was recreated with the same volume before the scheduler started. Subsequent inspection found one scheduler container and one `python run_hourly.py` process, PID 31579. | Team; retain the container and volume identifiers, event times, and `docker ps`/`docker top` outputs. PASS is limited to the observed deployment and time; see §4.2 for the recreation scope and evidence gaps. |
-| INT-10 | PARTIAL | Scheduled success and manual recovery were demonstrated. Automatic recovery after a failed scheduled cycle: NOT TESTED. | Team; retain scheduled success and manual recovery logs. Historical evidence: [failure and manual recovery](evidence/06_Failure_Recovery_Run_History.png). |
+| INT-10 | PASS | Third scheduled cycle: Weather SSL failure, exit 1, and a 3597-second wait. Fourth cycle: automatic start about 3600.008 seconds after the third began, successful runs 17–19, exit 0, and return to waiting. | [Archived scheduler recovery evidence](evidence/INT-10_Scheduler_Failure_Recovery.md). The team approved the natural-failure substitute as reported by the integration and QC lead; original approval messages were not reviewed. |
 
 **Quality evidence scope:** SQL-02, SQL-03, and SQL-04 use team-provided PowerShell output from `gb-carbon-day3-qc-test` for tested code commit `24cf233565daf14825d8fc5221ded462eceead43`. The later baseline documentation commit `c25908c665ca43c90d06b630e1d698a925d4988f` records earlier results. Row counts reflect the time of each check; exact query execution timestamps were not supplied. The historical quality evidence recorded zero negative Carbon values and zero invalid Generation percentages, and reported zero missing, negative, or direction violations in the Weather checks performed.
 
-**Third scheduled cycle (Team):** It started automatically at `2026-11-23T20:45:52.688684722Z`, about 3599.983 seconds after the second start. Carbon (run 14) and Generation (run 15) succeeded. Weather (run 16) was recorded as `failed` with a finish time and an SSL error. The process exited with code 1; the scheduler logged `WARNING: Ingestion cycle failed with exit code 1` and `Waiting 3597 seconds before next run...`. Whether London changes persisted or rolled back is unverified. A subsequent automatic start after this failure has not been demonstrated. The earlier +462.331-second deviation remains unexplained. Passing the quality checks does not establish successful Weather collection in this cycle.
+**Third scheduled cycle (Team):** It started automatically at `2026-11-23T20:45:52.688684722Z`, about 3599.983 seconds after the second start. Carbon (run 14) and Generation (run 15) succeeded. Weather (run 16) was recorded as `failed` with a finish time and an SSL error. The process exited with code 1; the scheduler logged `WARNING: Ingestion cycle failed with exit code 1` and `Waiting 3597 seconds before next run...`. Whether London changes persisted or rolled back is unverified. The scheduler log records the fourth cycle starting automatically at `2026-11-23T21:45:52.696673809Z`, then succeeding and returning to waiting. See the [INT-10 evidence](evidence/INT-10_Scheduler_Failure_Recovery.md). The earlier +462.331-second deviation remains unexplained. Passing the quality checks does not establish successful Weather collection in this cycle.
 
 #### Historical results retained
 
@@ -346,19 +346,18 @@ Failed tests must be reviewed and repeated after the relevant issue is resolved.
 
 **Total Planned Tests:** 23 (13 SQL and 10 integration)
 
-- PASS: 21
-- PARTIAL: 2
+- PASS: 22
+- PARTIAL: 1
 - FAIL: 0
 - NOT TESTED: 0
 
 **Overall Status:** Documentation Updated — Closure Pending
 
-Closure still requires archiving remaining combined outputs and resolving or explicitly deferring the scheduler items below. Team approval of Day 3 closure is pending.
+Closure still requires archiving remaining combined outputs and resolving or explicitly deferring the INT-07 timing item below. Team approval of Day 3 closure is pending.
 
 | Proposed deferral | Status | Open criterion |
 |---|---|---|
 | INT-07 timing | PENDING APPROVAL | Document a follow-up assessment of the observed +462.331-second deviation and resolve cadence acceptance. |
-| INT-10 automatic recovery | PENDING APPROVAL | Capture a failed scheduled cycle and a subsequent cycle started automatically, without a manual restart. |
 
 **Known Limitation:** Carbon Intensity and Generation Mix share `source_name = carbon_intensity` in `ingestion_runs`. Use supporting logs and data tables to distinguish the operations.
 
