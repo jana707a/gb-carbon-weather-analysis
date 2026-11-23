@@ -159,8 +159,7 @@ A team member reported testing the shared `feature/docker` version with `docker 
 | Ingestion runs | 3, all `success` |
 | Ingestion process | Exit code 0; scheduler logged a wait before the next run |
 
-**Evidence provenance:** These results were reported by Jana from her local Docker test and associated terminal evidence (`Day3_Jana_Docker_Integration_Evidence.png`). They are not results independently rerun for this README. Row counts are illustrative of that run, not fixed acceptance thresholds; live API results and database state can change.
-
+**Evidence provenance:** These results were reported by Jana based on her local Docker testing. The supporting image (`Day3_Jana_Docker_Integration_Evidence.png`) belongs to Jana's branch and is not included in this branch. It will be reviewed during team integration. These results were not independently rerun for this README. Row counts are specific to that test execution and are not fixed acceptance thresholds because API responses and database contents may change.
 ## 9. Validation Status and Remaining Work
 
 The project has a prepared `validation_queries.sql` file and `DAY3_TEST_PLAN.md`. The test plan contains 23 planned cases (13 SQL validation cases and 10 integration cases); this count does **not** mean all 23 still need independent execution. Initial Docker startup, connectivity, ingestion, and ingestion logging have already been reported successful by Jana.
@@ -190,7 +189,7 @@ The full Docker test environment requires the approved `Dockerfile`, `compose.ya
 The isolated test environment uses `compose.test.yaml`, a separate Compose project named `gb-carbon-weather-test`, the test database `gb_energy_test`, the `db-test` service, and a dedicated named volume.
 
 The test environment must remain separate from the main project database. The `collector-test` service is used for manually controlled testing and must not start a second hourly scheduler.
-
+```powershell
 $secure = Read-Host "Enter test database password" -AsSecureString
 $env:TEST_PGPASSWORD = [System.Net.NetworkCredential]::new("", $secure).Password
 
@@ -203,6 +202,8 @@ docker compose -f compose.test.yaml -p gb-carbon-weather-test ps
 docker compose -f compose.test.yaml -p gb-carbon-weather-test exec db-test pg_isready -U gb_energy_test_user -d gb_energy_test
 
 docker compose -f compose.test.yaml -p gb-carbon-weather-test run --rm collector-test python -c "import ingest_data; ingest_data.run_live_carbon_ingestion(fetch_function=lambda: (_ for _ in ()).throw(RuntimeError('SIMULATED_API_FAILURE_TEST')))"
+ ```
+
 
 The failure command intentionally exits nonzero; confirm run status and message in the **test** database. For full reproducible steps, see [Day 3 Failure Simulation Procedure](DAY3_FAILURE_SIMULATION.md). Never commit `.env` or real credentials.
 
