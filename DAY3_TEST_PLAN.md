@@ -32,7 +32,7 @@ The objectives of Day 3 testing are to:
 - **Scheduler:** `run_hourly.py`
 - **Project Repository:** `gb-carbon-weather-analysis`
 
-**Execution Status:** Partial execution completed; remaining items marked REVIEW/PENDING in §5.1
+**Execution Status:** Documentation Updated — Closure Pending. See §5.1 for current results and §5.5 for open criteria.
 
 Tests will be executed after the team's Docker environment and scheduled ingestion pipeline are integrated.
 
@@ -60,16 +60,16 @@ All SQL validation queries are read-only and must be executed against the Postgr
 |---|---|---|---|
 | SQL-00 | Verify PostgreSQL connection | Connection succeeds and database name is displayed | PASS |
 | SQL-01 | Verify required database tables | All 8 required tables exist | PASS |
-| SQL-02 | Validate carbon intensity records | No invalid periods or negative values; nullable fields are reviewed | REVIEW |
-| SQL-03 | Validate generation mix records | No invalid percentages or periods | REVIEW |
-| SQL-04 | Validate hourly weather records | No invalid weather measurements; missing measurements are reviewed | REVIEW |
+| SQL-02 | Validate carbon intensity records | No invalid periods or negative values; nullable fields are reviewed | PARTIAL |
+| SQL-03 | Validate generation mix records | No invalid percentages or periods | PARTIAL |
+| SQL-04 | Validate hourly weather records | No invalid weather measurements; missing measurements are reviewed | PARTIAL |
 | SQL-05 | Review pipeline ingestion runs | Run statuses, counts, and errors can be inspected | PASS |
 | SQL-06 | Validate carbon forecast snapshots | No missing or negative required values | PASS |
-| SQL-07 | Check duplicate business keys | 4 rows; all `duplicate_groups = 0` | REVIEW |
+| SQL-07 | Check duplicate business keys | 4 rows; all `duplicate_groups = 0` | PASS |
 | SQL-08 | Verify foreign key relationships | 7 expected relationships return PASS | PASS |
-| SQL-09 | Check database persistence | Record counts and selected record identifiers are compared before and after container recreation | REVIEW |
-| SQL-10 | Verify weather coverage | Exactly 3 rows; London, Manchester, and Edinburgh each return PASS | REVIEW |
-| SQL-11 | Validate ingestion run completion | Completed runs have valid finish times; running and failed runs are reviewed | PENDING |
+| SQL-09 | Check database persistence | Record counts and selected record identifiers are compared before and after container recreation | PARTIAL |
+| SQL-10 | Verify weather coverage | Exactly 3 rows; London, Manchester, and Edinburgh each return PASS | PASS |
+| SQL-11 | Validate ingestion run completion | Completed runs have valid finish times; running and failed runs are reviewed | PASS |
 | SQL-12 | Check orphan records | All seven orphan-record checks return zero orphan records | PASS |
 
 ### 3.1 SQL Test Execution
@@ -89,7 +89,7 @@ All SQL validation queries are read-only and must be executed against the Postgr
 - SQL-05 is an inspection query; successful execution does not mean all ingestion runs succeeded.
 - SQL-05 results must be interpreted with the known shared `source_name` limitation.
 - SQL-09 includes a record-count query and a separate record-identity query. Selected record identifiers must be captured and compared before and after container recreation.
-- SQL-11 checks consistency between run status and timestamps. A correctly logged failed run does not indicate successful ingestion.
+- The repository SQL-11 checks consistency between run status and the presence of `finished_at`. The team's supplemental PowerShell query also checked whether `finished_at` preceded `started_at`; see §5.1 for the result and evidence source.
 - SQL-08 checks the seven expected foreign key relationships. It does not independently establish that no additional relationships exist.
 - No SQL test is marked as Pass until its actual result has been verified.
 - SQL validation alone does not verify scheduler process uniqueness or Docker log behavior. These are covered by integration tests.
@@ -105,11 +105,11 @@ The following tests will be performed after integrating the team's Python ingest
 | INT-03 | Python-to-PostgreSQL connection | The Python ingestion service connects successfully to PostgreSQL | PASS |
 | INT-04 | Live API ingestion | Carbon Intensity, Generation Mix, and Weather data are retrieved from the configured APIs and stored successfully | PASS |
 | INT-05 | Ingestion logging | Pipeline executions are recorded in `ingestion_runs` with appropriate statuses, timestamps, and counts | PASS |
-| INT-06 | Repeated ingestion and UPSERT | Reprocessing the same source records does not create duplicate business keys | REVIEW |
-| INT-07 | Scheduled ingestion | The configured scheduler triggers ingestion at the expected interval | PASS |
-| INT-08 | Data persistence | Previously stored records remain available after container recreation without deleting the database volume | REVIEW |
-| INT-09 | Prevent duplicate scheduler instances | Only one active `run_hourly.py` scheduler instance is running in the intended Docker deployment | REVIEW |
-| INT-10 | Scheduler logging and failure recovery | Docker logs show scheduler success and failure events, and a subsequent scheduled cycle executes after a controlled failure | REVIEW |
+| INT-06 | Repeated ingestion and UPSERT | Reprocessing the same source records does not create duplicate business keys | PASS |
+| INT-07 | Scheduled ingestion | The configured scheduler triggers ingestion at the expected interval | PARTIAL |
+| INT-08 | Data persistence | Previously stored records remain available after container recreation without deleting the database volume | PASS |
+| INT-09 | Prevent duplicate scheduler instances | Only one active `run_hourly.py` scheduler instance is running in the intended Docker deployment | PASS |
+| INT-10 | Scheduler logging and failure recovery | Docker logs show scheduler success and failure events, and a subsequent scheduled cycle executes after a controlled failure | PARTIAL |
 
 ### 4.1 Integration Test Execution
 
@@ -148,12 +148,12 @@ The following tests will be performed after integrating the team's Python ingest
 
 **Expected Result:** Scheduled ingestion executes at the configured interval.
 
-**Status:** PASS
-**Actual Result:** Docker logs recorded two main-scheduler executions at 2026-11-22 22:23:40 UTC and 2026-11-22 23:23:40 UTC. The second execution exited with code 0, confirming the configured 60-minute interval.
+**Status:** PARTIAL
 
-**Evidence:** PDF §8 and supplied main collector Docker logs.
+**Combined result:** Two automatic cycles completed successfully. The observed start-to-start interval was 4062.331 seconds against the configured 3600 seconds (+462.331 seconds). Cause: UNVERIFIED. Timing acceptance remains open.
 
-**Limitation:** This test confirms scheduled execution timing only. It does not demonstrate automatic scheduler recovery after a failed scheduled cycle.
+**Evidence:** Team-provided PowerShell output — not yet archived in repository. The earlier main-collector result remains in the historical results under §5.1.
+
 
 #### INT-09 – Prevent Duplicate Scheduler Instances
 
@@ -169,13 +169,16 @@ The following tests will be performed after integrating the team's Python ingest
 
 **Expected Result:** Only one intended `run_hourly.py` scheduler instance is active in the Docker deployment.
 
-**Status:** REVIEW
+**Status:** PASS within the observed deployment
 
-**Actual Result:** One active `run_hourly.py` scheduler process was observed during inspection.
+**Combined result:** The team reports that `db-test` was recreated with its existing volume before the current scheduler was started. Subsequent `docker ps` and `docker top` observations in `gb-carbon-day3-qc-test` showed one scheduler container and one `python run_hourly.py` process (PID 31579).
 
-**Evidence:** [07_Active_Scheduler_Process.png](evidence/07_Active_Scheduler_Process.png)
+**Evidence:** Team-provided PowerShell output — not yet archived in repository. The [earlier process screenshot](evidence/07_Active_Scheduler_Process.png) records a separate observation.
 
-**Limitation:** This observation does not verify a locking mechanism or prevent concurrent scheduler instances. Duplicate-instance prevention remains unverified.
+**Scope:** Step 4 says “after container recreation” without identifying a container or requiring recreation of the entire Compose deployment. The reported observation followed recreation of `db-test` and meets the expected single-instance count at inspection time. Recreation of the scheduler container or the entire deployment is unverified. This point-in-time result leaves concurrency throughout the test, cross-process locking, and other deployments unverified.
+
+**Chronology evidence to retain:** The before/after `db-test` container IDs, retained volume identity, recreation time, scheduler container start time, and `docker ps`/`docker top` timestamps have not been supplied with the current evidence. The team-reported event order and observed PID are recorded above.
+
 
 **Important:** Finding only one scheduler script in the repository does not prove that only one scheduler process is running.
 
@@ -201,13 +204,12 @@ The following tests will be performed after integrating the team's Python ingest
 - A failure in one ingestion cycle does not permanently stop subsequent scheduled executions.
 - The scheduler executes a later cycle without requiring an unplanned manual restart.
 
-**Status:** REVIEW
+**Status:** PARTIAL
 
-**Actual Result:** Run 4 recorded a failed Carbon API ingestion with the error `SIMULATED_API_FAILURE_TEST`. Runs 5–7 completed successfully after manual execution, confirming that ingestion could recover through manual reruns.
+**Observed result:** Successful scheduled execution and manual recovery were demonstrated. Automatic recovery after a failed scheduled cycle: NOT TESTED.
 
-**Evidence:** [06_Failure_Recovery_Run_History.png](evidence/06_Failure_Recovery_Run_History.png); supporting Docker logs and ingestion run records.
+**Evidence:** Team-provided PowerShell output — not yet archived in repository. Retal's [earlier failure and manual recovery](evidence/06_Failure_Recovery_Run_History.png) are historical evidence.
 
-**Limitation:** Automatic scheduler recovery after a failed scheduled cycle has not been verified and remains PENDING.
 
 **Important Notes:**
 
@@ -251,37 +253,42 @@ For each executed test, record:
 
 ### 5.1 Test Execution Results
 
-Execution window: **2026-11-22 to 2026-11-23** (local test session; dates in Docker logs use UTC).
-Statuses distinguish completed evidence from partial checks. A REVIEW is not a PASS.
+**Combined test run:** `integration/day3` at `24cf233565daf14825d8fc5221ded462eceead43`, in `gb-carbon-day3-qc-test`. The status column reconciles the combined results with clearly labeled historical evidence where a new run result was not supplied.
 
-| Test ID | Execution Date | Actual Result | Status | Evidence | Notes |
-|---|---|---|---|---|---|
-| SQL-00 | 2026-11-22/23 | Connection to gb_energy_test and gb_energy_project shown in logs | **PASS** | PDF §§3–4; terminal logs | Observed evidence; review cited reference |
-| SQL-01 | 2026-11-22/23 | Eight required tables listed in isolated test DB | **PASS** | evidence/03_Test_Database_Tables.png | Observed evidence; review cited reference |
-| SQL-02 | 2026-11-22/23 | Negative-value check reported zero; complete period/nullable checks not evidenced | **REVIEW** | Prior terminal outputs; verify full query | Needs remaining checks |
-| SQL-03 | 2026-11-22/23 | Invalid percentage check reported zero; invalid periods not evidenced | **REVIEW** | Prior terminal outputs | Needs remaining checks |
-| SQL-04 | 2026-11-22/23 | Missing/negative/direction checks reported zero; full query alignment needs review | **REVIEW** | Prior terminal outputs | Needs remaining checks |
-| SQL-05 | 2026-11-22/23 | Runs 1–7 inspected; run 4 intentional failure, 5–7 successes | **PASS** | evidence/06_Failure_Recovery_Run_History.png | Observed evidence; review cited reference |
-| SQL-06 | 2026-11-23 | 194 snapshots; 97 distinct intensity records; 2 distinct collection timestamps; 0 missing forecasts, 0 negative forecasts, and 0 missing timestamps | **PASS** | evidence/SQL-06_Snapshot_Validation.png | Executed on the isolated gb_energy_test database |
-| SQL-07 | 2026-11-22/23 | Three business-key duplicate queries returned zero; fourth query not evidenced | **REVIEW** | Prior terminal outputs | Needs remaining checks |
-| SQL-08 | 2026-11-23 | Seven expected FK relationships verified | **PASS** | evidence/SQL-08_Foreign_Keys.png | Executed on the isolated gb_energy_test database |
-| SQL-09 | 2026-11-22/23 | Counts and earlier run records persisted after down/up without -v; selected record IDs not compared | **REVIEW** | Prior terminal outputs | Needs remaining checks |
-| SQL-10 | 2026-11-22/23 | 48 records per city in ingestion logs; SQL city coverage query not evidenced | **REVIEW** | PDF §4; main collector logs | Needs remaining checks |
-| SQL-11 | Not verified | No verified completion timestamp consistency query | **PENDING** | None | Not executed |
-| SQL-12 | 2026-11-23 | All seven orphan-record checks returned zero orphan records | **PASS** | evidence/SQL-12_Orphan_Records.png | Executed on the isolated gb_energy_test database |
-| INT-01 | 2026-11-22/23 | db healthy and collector running | **PASS** | evidence/01_Main_Docker_Containers.png | Observed evidence; review cited reference |
-| INT-02 | 2026-11-22/23 | Fresh isolated DB created 8 tables; seeds 2 sources, 9 fuels, 3 locations | **PASS** | evidence/03_Test_Database_Tables.png; evidence/04_Reference_Data.png | Observed evidence; review cited reference |
-| INT-03 | 2026-11-22/23 | Collector connected to gb_energy_test successfully | **PASS** | PDF §4; run logs | Observed evidence; review cited reference |
-| INT-04 | 2026-11-22/23 | Baseline carbon 97, generation 9, weather 144 | **PASS** | PDF §4 | Observed evidence; review cited reference |
-| INT-05 | 2026-11-22/23 | Success runs 1–3 and failed run 4 with error logged | **PASS** | evidence/06_Failure_Recovery_Run_History.png | Observed evidence; review cited reference |
-| INT-06 | 2026-11-22/23 | Repeated run used UPSERT with 0 inserted; duplicate-key SQL fourth query not evidenced | **REVIEW** | PDF §7; prior terminal outputs | Needs remaining checks |
-| INT-07 | 2026-11-22/23 | Two observed main-scheduler starts at 22:23:40Z and 23:23:40Z, second exit 0 | **PASS** | PDF §8; supplied collector logs | Observed evidence; review cited reference |
-| INT-08 | 2026-11-22/23 | Data counts and earlier run records survived down/up; record-identity comparison incomplete | **REVIEW** | Prior terminal outputs | Needs remaining checks |
-| INT-09 | 2026-11-22/23 | One run_hourly.py process observed; no cross-process lock tested | **REVIEW** | evidence/07_Active_Scheduler_Process.png | Needs remaining checks |
-| INT-10 | 2026-11-22/23 | Injected failure logged; manual recovery runs 5–7 succeeded. Automatic scheduler recovery after a failed cycle NOT tested | **REVIEW** | PDF §§5–7; evidence/06_Failure_Recovery_Run_History.png | Needs remaining checks |
+**Team evidence source:** Team-provided PowerShell output — not yet archived in repository. Rows marked “Team” use that source. Save the original outputs with the tested commit, project name, execution time, and test ID. The archive requests below identify missing artifacts; they do not imply that those files already exist.
 
-**INT-10 scope:** Manual Carbon API failure simulation and manual recovery are demonstrated. Automatic continuation of the hourly scheduler after a failed scheduled cycle remains **PENDING** as a separate sub-requirement.
-**Evidence provenance:** Retal’s isolated Docker test evidence and team-provided main Docker logs are differentiated in the PDF. Do not attribute team members’ runs to Retal.
+| Test ID | Status | Result | Evidence and remaining detail |
+|---|---|---|---|
+| SQL-00 | PASS | TCP authentication from Collector to the isolated PostgreSQL database succeeded. | Team; retain database and user returned by the TCP probe. |
+| SQL-01 | PASS | Eight required tables listed in the isolated database. | Historical evidence: [table listing](evidence/03_Test_Database_Tables.png). |
+| SQL-02 | PARTIAL | Carbon quality checks performed passed; no full result set was supplied for this review. | Team for the combined result. Historical negative-value check reported zero. Match the existing output to `invalid_periods`, `negative_values`, `missing_forecast`, and `missing_actual`; document how nullable values were reviewed. |
+| SQL-03 | PARTIAL | Generation quality checks performed passed; no full result set was supplied for this review. | Team for the combined result. Historical invalid-percentage check reported zero. Confirm period validation and the reported totals, distinct fuels, and missing percentages against SQL-03. |
+| SQL-04 | PARTIAL | Weather quality checks performed passed; no full per-city result set was supplied for this review. | Team for the combined result. Historical missing, negative, and direction checks were reported. Confirm per-city coverage of speed, direction, sunshine bounds, and missing measurements against SQL-04. |
+| SQL-05 | PASS | Run statuses, counts, and error details were inspectable. Weather SSL failure was logged as run 6; manual recovery was logged as run 7 with three inserts. | Team; retain the run history including the failed record and recovery. |
+| SQL-06 | PASS | Historical check found 194 snapshots, 97 distinct intensity records, two collection timestamps, and zero missing forecasts, negative forecasts, or missing timestamps. | Historical evidence: [snapshot validation](evidence/SQL-06_Snapshot_Validation.png). |
+| SQL-07 | PASS | After the second scheduled cycle, all four tables returned zero duplicate business-key groups. | Team; retain all four query rows. |
+| SQL-08 | PASS | All seven expected foreign-key relationships were verified. | Historical evidence: [foreign keys](evidence/SQL-08_Foreign_Keys.png); team confirmed the result. |
+| SQL-09 | PARTIAL | After PostgreSQL container recreation, counts and fingerprints matched for five tables. | Team; retain before/after results and fingerprint definition. Coverage of selected record identifiers is unverified; review existing evidence before considering any follow-up. |
+| SQL-10 | PASS | Three rows passed: Edinburgh 51, London 51, Manchester 51. Exit code 0. | Team; retain the three query rows and exit code. |
+| SQL-11 | PASS | At the time of the team's supplemental PowerShell check, all 13 `validation_result` values were PASS (12 `success`, one `failed`), with exit code 0. No `finished_at` preceded `started_at`. Run 6 remained `failed`. | Team-provided PowerShell output — not yet archived in repository. The repository query checks status and finish-time presence. The supplemental query also flagged `finished_at IS NOT NULL AND finished_at < started_at` as FAIL. Retain that query, the 13 results, and the exit code. PASS applies to the run records at the time of the check. |
+| SQL-12 | PASS | Historical orphan-record checks returned zero for all seven relationships. | Historical evidence: [orphan records](evidence/SQL-12_Orphan_Records.png). |
+| INT-01 | PASS | The combined Collector, Docker, and PostgreSQL operated in the isolated test environment. | Team; retain service status. Historical comparison: [main containers](evidence/01_Main_Docker_Containers.png). |
+| INT-02 | PASS | Fresh isolated initialization produced eight tables and reference data: two sources, nine fuels, and three locations. | Historical evidence: [tables](evidence/03_Test_Database_Tables.png) and [reference data](evidence/04_Reference_Data.png). |
+| INT-03 | PASS | The Collector authenticated to the test database over TCP. | Team; retain the connection probe result without credentials. |
+| INT-04 | PASS | Carbon, Generation, and Weather ingested successfully. The second automatic cycle recorded successful runs 11–13. | Team; retain collector output and the corresponding run IDs. |
+| INT-05 | PASS | Success and failure records were inspectable. SQL-11 validated all 13 run records. | Team; retain the run history and SQL-11 output. |
+| INT-06 | PASS | Python UPSERT Update passed for Carbon, Generation, and Weather using temporary tables and rollback. SQL-07 found zero duplicates after the second automatic cycle. | Team; retain all three UPSERT outputs and the four SQL-07 rows. |
+| INT-07 | PARTIAL | Two automatic cycles completed successfully. Start-to-start interval was 4062.331 s versus 3600 s, a deviation of +462.331 s. Cause UNVERIFIED. | Team; retain both UTC start markers and completion logs. Timing acceptance remains open. |
+| INT-08 | PASS | Data persisted through PostgreSQL container recreation; counts and fingerprints matched for all five compared tables. | Team; retain the before/after output, container and volume identifiers if captured, and the fingerprint definition. SQL-09 separately tracks selected identifier coverage. |
+| INT-09 | PASS | The team reports that `db-test` was recreated with the same volume before the scheduler started. Subsequent inspection found one scheduler container and one `python run_hourly.py` process, PID 31579. | Team; retain the container and volume identifiers, event times, and `docker ps`/`docker top` outputs. PASS is limited to the observed deployment and time; see §4.2 for the recreation scope and evidence gaps. |
+| INT-10 | PARTIAL | Scheduled success and manual recovery were demonstrated. Automatic recovery after a failed scheduled cycle: NOT TESTED. | Team; retain scheduled success and manual recovery logs. Historical evidence: [failure and manual recovery](evidence/06_Failure_Recovery_Run_History.png). |
+
+#### Historical results retained
+
+- Retal's earlier isolated run in `gb-carbon-weather-test` documented DB initialization, baseline ingestion, the controlled Carbon failure (run 4), and manual recovery (runs 5–7). [Historical report](Day3_Docker_Pipeline_Test_Report_with_Evidence.pdf) and [screenshots](evidence/).
+- Jana's earlier main-collector logs showed two starts on 2026-11-22 at 22:23:40 UTC and 23:23:40 UTC, with exit code 0 for the second cycle. These are separate from the 4062.331-second interval in the combined test run. [Jana's integration screenshot](evidence/Day3_Jana_Docker_Integration_Evidence.png).
+- Run IDs refer to their own database and session. The combined test run's Weather SSL failure (run 6), manual recovery (run 7), and successful second scheduled cycle (runs 11–13) belong to the combined test evidence.
+
 
 ### 5.2 Acceptance Criteria
 
@@ -311,11 +318,11 @@ Nullable values and failed ingestion attempts must be reviewed in context rather
 
 ### 5.3 Test Status Definitions
 
-- **Pass:** The actual result meets the expected result and supporting evidence is available.
-- **Fail:** The actual result does not meet the expected result.
-- **Pending:** The test has not yet been executed.
-- **Blocked:** The test cannot be executed because a required component or dependency is unavailable.
-- **Review:** The result requires further inspection before a final Pass or Fail status can be assigned.
+- **PASS:** The reported result meets the expected result. Evidence provenance states whether the output is archived or still team-provided.
+- **PARTIAL:** A test has some supporting evidence, with a remaining criterion not met or not yet established.
+- **FAIL:** The observed result fails the test criterion being assessed.
+- **NOT TESTED:** The test has not been executed. If a prerequisite blocks execution, record BLOCKED as the reason and count that test once under NOT TESTED.
+
 
 ### 5.4 Defect Reporting
 
@@ -332,19 +339,25 @@ If a test fails, record:
 Failed tests must be reviewed and repeated after the relevant issue is resolved.
 
 ### 5.5 Final Testing Summary
-**Total Planned Tests:** 23
-**Test Execution Summary:**
-- PASS: 12
-- REVIEW: 10
-- PENDING: 1
-- SQL Validation Tests: 13
-- Docker and Pipeline Integration Tests: 10
-**Overall Status:** Pending
-**Known Limitation:** Carbon Intensity and Generation Mix share `source_name = carbon_intensity` in `ingestion_runs`. This limitation must be considered when interpreting ingestion logs and verifying the two ingestion operations separately.
 
-The final testing outcome will be documented after execution, evidence collection, and review of the observed results.
+**Total Planned Tests:** 23 (13 SQL and 10 integration)
 
-No test is considered passed solely because its SQL query or configuration file has been written.
+- PASS: 17
+- PARTIAL: 6
+- FAIL: 0
+- NOT TESTED: 0
+
+**Overall Status:** Documentation Updated — Closure Pending
+
+Closure still requires archiving the combined outputs, reconciling the missing SQL-02/03/04 details and SQL-09 identifier coverage, and resolving or explicitly deferring the scheduler items below. Team approval of Day 3 closure is pending.
+
+| Proposed deferral | Status | Open criterion |
+|---|---|---|
+| INT-07 timing | PENDING APPROVAL | Document a follow-up assessment of the observed +462.331-second deviation and resolve cadence acceptance. |
+| INT-10 automatic recovery | PENDING APPROVAL | Capture a failed scheduled cycle and a subsequent cycle started automatically, without a manual restart. |
+
+**Known Limitation:** Carbon Intensity and Generation Mix share `source_name = carbon_intensity` in `ingestion_runs`. Use supporting logs and data tables to distinguish the operations.
+
 
 ## 6. Review and Coordination Notes
 

@@ -1,6 +1,6 @@
 # Great Britain Carbon Intensity and Weather Data Analysis
 
-**Documentation Status:** Day 3 integration evidence collected; some SQL and scheduler failure-recovery requirements remain under review. See `DAY3_TEST_PLAN.md` §5.1.
+**Documentation Status:** Documentation Updated — Closure Pending. See `DAY3_TEST_PLAN.md` §5.1.
 
 ## 1. Project Overview
 
@@ -159,34 +159,40 @@ A team member reported testing the shared `feature/docker` version with `docker 
 | Ingestion runs | 3, all `success` |
 | Ingestion process | Exit code 0; scheduler logged a wait before the next run |
 
-**Evidence provenance:** These results were reported by Jana based on her local Docker testing. The supporting image (`evidence/Day3_Jana_Docker_Integration_Evidence.png`) is currently in the `jana-pipeline` branch and will be available in the combined version after integration. These results were not independently rerun for this README. Row counts are specific to that test execution and are not fixed acceptance thresholds because API responses and database contents may change.
+**Evidence provenance:** These results were reported by Jana based on her local Docker testing. The [supporting image](evidence/Day3_Jana_Docker_Integration_Evidence.png) is included in the combined branch as historical evidence. These results were not independently rerun for this README. Row counts are specific to that test execution and are not fixed acceptance thresholds because API responses and database contents may change.
 ## 9. Validation Status and Remaining Work
 
-The project has a prepared `validation_queries.sql` file and `DAY3_TEST_PLAN.md`. The test plan contains 23 planned cases (13 SQL validation cases and 10 integration cases); this count does **not** mean all 23 still need independent execution. Initial Docker startup, connectivity, ingestion, and ingestion logging have already been reported successful by Jana.
+**Documentation Updated — Closure Pending**
 
-The Day 3 tests have been partially completed and documented. The isolated test environment successfully initialized the database, verified reference data, and completed baseline ingestion. Controlled Carbon API failure logging and subsequent manual recovery were also verified. The main Docker collector completed two scheduled ingestion cycles approximately one hour apart.
+The results below refer to `integration/day3` at `24cf233565daf14825d8fc5221ded462eceead43`, in `gb-carbon-day3-qc-test`. Evidence source: Team-provided PowerShell output — not yet archived in repository. The [test plan](DAY3_TEST_PLAN.md#51-test-execution-results) identifies the original outputs to archive and distinguishes them from historical evidence.
 
-Some SQL validation cases remain under review or pending because the available evidence does not establish full completion of every test requirement. Automatic scheduler recovery after a failed scheduled cycle and prevention of multiple independent scheduler instances have not been verified.
+- The Collector connected to PostgreSQL over TCP. Carbon, Generation, and Weather UPSERT Update each passed using the Python implementation, a temporary table, and rollback.
+- SQL-07 returned zero duplicate groups for all four tables. SQL-10 returned three PASS rows with 51 records each for Edinburgh, London, and Manchester. The team's supplemental SQL-11 check returned PASS for all 13 run records (12 `success`, one `failed`), with exit code 0 and no `finished_at` earlier than `started_at` at the time of the check. Run 6 remained `failed`.
+- PostgreSQL container recreation preserved counts and fingerprints for all five compared tables (INT-08 PASS). SQL-09 remains PARTIAL until the evidence establishes selected record identifier coverage.
+- INT-09 passed at the time of inspection in `gb-carbon-day3-qc-test`: one scheduler container and one `python run_hourly.py` process (PID 31579). The team reports that `db-test` was recreated with the same volume before the scheduler started. The observation does not establish continuous single-instance operation or cross-process locking.
+- INT-07 remains PARTIAL. Two automatic cycles completed successfully, with a start-to-start interval of 4062.331 seconds versus 3600 seconds (+462.331 seconds). Cause: UNVERIFIED. INT-10 remains PARTIAL; automatic recovery after a failed scheduled cycle is NOT TESTED. Both proposed deferrals are PENDING APPROVAL.
+- SQL-02, SQL-03, and SQL-04 remain PARTIAL until the available quality outputs are matched to the full criteria in `validation_queries.sql`.
 
-For the exact PASS, REVIEW, and PENDING status of each test case, refer to Section 5.1 of `DAY3_TEST_PLAN.md` and the supporting Day 3 evidence.
+**Current summary:** 23 tests (13 SQL, 10 integration) — 17 PASS, 6 PARTIAL, 0 FAIL, 0 NOT TESTED. Team approval of Day 3 closure is pending.
 
-**Known limitation:** Carbon intensity and generation mix ingestion runs both use the `carbon_intensity` data-source ID in `ingestion_runs`. The table does not independently label these two ingestion operation types, so distinguish them using supporting logs and the corresponding data tables rather than assuming `source_id` alone identifies the operation.
-**Scheduler limitation:** `run_hourly.py` runs cycles sequentially within one process and logs nonzero exit codes, but it does not implement a cross-process lock. A single Compose collector service does not, by itself, prove that no other scheduler process can run independently.
+**Known limitation:** Carbon intensity and generation mix share the `carbon_intensity` data-source ID in `ingestion_runs`. Use supporting logs and data tables to distinguish their operations.
+
+## Historical Day 3 Evidence (2026-11-22/23)
+
+Retal's earlier isolated environment (`gb-carbon-weather-test`) initialized eight tables and reference data (2 sources, 9 fuel types, 3 locations). Baseline ingestion created 97 carbon records, 9 generation records, and 144 weather records. The injected `SIMULATED_API_FAILURE_TEST` was logged as failed run 4 with unchanged original data counts; manual runs 5–7 succeeded.
+
+The earlier main Docker collector logged scheduler starts at 2026-11-22 22:23:40 UTC and 23:23:40 UTC, with exit code 0 for the second cycle. These observations have a separate scope from the combined test run above.
+
+See the [historical test report](Day3_Docker_Pipeline_Test_Report_with_Evidence.pdf) and [Day 3 screenshots](evidence/).
 
 
-## Day 3 Verified Results and Evidence (2026-11-22/23)
+### Historical isolated failure simulation — gb-carbon-weather-test
 
-The isolated test environment (`gb-carbon-weather-test`) initialized eight tables and reference data (2 sources, 9 fuel types, 3 locations). Baseline ingestion created 97 carbon records, 9 generation records and 144 weather records. A deliberately injected Carbon fetch exception was logged as run 4 `failed` with `SIMULATED_API_FAILURE_TEST`; original data counts remained unchanged. A subsequent **manual** ingestion succeeded as runs 5–7.
+The historical procedure used the approved Docker files from Reema together with `compose.test.yaml`, `schema.sql`, and `ingest_data.py`.
 
-The **main** Docker collector separately logged scheduler starts at 2026-11-22 22:23:40 UTC and 23:23:40 UTC and exit code 0 for the second cycle. One scheduler process was observed at inspection time. Neither a cross-process lock nor **automatic scheduler recovery after a failed scheduled cycle** has been verified.
+The commands below target the historical Compose project `gb-carbon-weather-test`. They use `compose.test.yaml`, the `db-test` and `collector-test` services, the `gb_energy_test` database, and the project-scoped `test_postgres_data` volume. No explicit container names are set. The combined Day 3 evidence above comes from the separate project `gb-carbon-day3-qc-test`.
 
-See [the Day 3 test plan](DAY3_TEST_PLAN.md), [test report](Day3_Docker_Pipeline_Test_Report_with_Evidence.pdf), and [Day 3 screenshots](evidence/). SQL cases are marked individually as PASS, REVIEW, or PENDING according to available results. Evidence from teammates is identified separately from local test runs.
-
-### Safe isolated failure simulation
-
-The full Docker test environment requires the approved `Dockerfile`, `compose.yaml`, and `.env.example` from Reema's integrated Docker version, together with the required project files. These files are not all included in the `feature/testing-docs` branch alone.
-
-The isolated test environment uses `compose.test.yaml`, a separate Compose project named `gb-carbon-weather-test`, the test database `gb_energy_test`, the `db-test` service, and a dedicated named volume.
+**Historical commands.** Copying this block as written targets `gb-carbon-weather-test` and can start or use containers and data in that project. Keep it as a record of the earlier test. For a new run, confirm the intended project, database, and volume before approving any command.
 
 The test environment must remain separate from the main project database. The `collector-test` service is used for manually controlled testing and must not start a second hourly scheduler.
 ```powershell
@@ -205,6 +211,6 @@ docker compose -f compose.test.yaml -p gb-carbon-weather-test run --rm collector
  ```
 
 
-The failure command intentionally exits nonzero; confirm run status and message in the **test** database. For full reproducible steps, see [Day 3 Failure Simulation Procedure](DAY3_FAILURE_SIMULATION.md). Never commit `.env` or real credentials.
+The historical failure command was expected to exit nonzero. The [Day 3 Failure Simulation Procedure](DAY3_FAILURE_SIMULATION.md) documents that test project's run checks and manual recovery. Never commit `.env` or real credentials.
 
 **Known limitation:** Carbon and Generation ingestion runs share the `carbon_intensity` `source_id` in `ingestion_runs`; their operation type cannot be distinguished from `source_id` alone.
