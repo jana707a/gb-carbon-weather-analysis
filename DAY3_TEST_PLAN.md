@@ -60,9 +60,9 @@ All SQL validation queries are read-only and must be executed against the Postgr
 |---|---|---|---|
 | SQL-00 | Verify PostgreSQL connection | Connection succeeds and database name is displayed | PASS |
 | SQL-01 | Verify required database tables | All 8 required tables exist | PASS |
-| SQL-02 | Validate carbon intensity records | No invalid periods or negative values; nullable fields are reviewed | PARTIAL |
-| SQL-03 | Validate generation mix records | No invalid percentages or periods | PARTIAL |
-| SQL-04 | Validate hourly weather records | No invalid weather measurements; missing measurements are reviewed | PARTIAL |
+| SQL-02 | Validate carbon intensity records | No invalid periods or negative values; nullable fields are reviewed | PASS |
+| SQL-03 | Validate generation mix records | No invalid percentages or periods | PASS |
+| SQL-04 | Validate hourly weather records | No invalid weather measurements; missing measurements are reviewed | PASS |
 | SQL-05 | Review pipeline ingestion runs | Run statuses, counts, and errors can be inspected | PASS |
 | SQL-06 | Validate carbon forecast snapshots | No missing or negative required values | PASS |
 | SQL-07 | Check duplicate business keys | 4 rows; all `duplicate_groups = 0` | PASS |
@@ -261,9 +261,9 @@ For each executed test, record:
 |---|---|---|---|
 | SQL-00 | PASS | TCP authentication from Collector to the isolated PostgreSQL database succeeded. | Team; retain database and user returned by the TCP probe. |
 | SQL-01 | PASS | Eight required tables listed in the isolated database. | Historical evidence: [table listing](evidence/03_Test_Database_Tables.png). |
-| SQL-02 | PARTIAL | Carbon quality checks performed passed; no full result set was supplied for this review. | Team for the combined result. Historical negative-value check reported zero. Match the existing output to `invalid_periods`, `negative_values`, `missing_forecast`, and `missing_actual`; document how nullable values were reviewed. |
-| SQL-03 | PARTIAL | Generation quality checks performed passed; no full result set was supplied for this review. | Team for the combined result. Historical invalid-percentage check reported zero. Confirm period validation and the reported totals, distinct fuels, and missing percentages against SQL-03. |
-| SQL-04 | PARTIAL | Weather quality checks performed passed; no full per-city result set was supplied for this review. | Team for the combined result. Historical missing, negative, and direction checks were reported. Confirm per-city coverage of speed, direction, sunshine bounds, and missing measurements against SQL-04. |
+| SQL-02 | PASS | `total_records = 105`, `invalid_periods = 0`, `negative_values = 0`, `missing_forecast = 0`, `missing_actual = 99`, `both_values_missing = 0`. Exit code 0. | Team. The schema allows NULL `actual_value`; the 99 missing actuals do not in themselves fail SQL-02. Their temporal distribution is unverified and is not a separate acceptance criterion for this test. |
+| SQL-03 | PASS | `total_records = 36`, `invalid_periods = 0`, `missing_percentages = 0`, `invalid_percentages = 0`, `distinct_fuel_types = 9`, `missing_fuel_ids = 0`. Exit code 0. | Team. |
+| SQL-04 | PASS | Edinburgh, London, and Manchester each had 51 records. For each city: `invalid_wind_speed = 0`, `invalid_wind_direction = 0`, `invalid_sunshine = 0`, `records_with_missing_values = 0`. Exit code 0. | Team. |
 | SQL-05 | PASS | Run statuses, counts, and error details were inspectable. Weather SSL failure was logged as run 6; manual recovery was logged as run 7 with three inserts. | Team; retain the run history including the failed record and recovery. |
 | SQL-06 | PASS | Historical check found 194 snapshots, 97 distinct intensity records, two collection timestamps, and zero missing forecasts, negative forecasts, or missing timestamps. | Historical evidence: [snapshot validation](evidence/SQL-06_Snapshot_Validation.png). |
 | SQL-07 | PASS | After the second scheduled cycle, all four tables returned zero duplicate business-key groups. | Team; retain all four query rows. |
@@ -282,6 +282,10 @@ For each executed test, record:
 | INT-08 | PASS | Data persisted through PostgreSQL container recreation; counts and fingerprints matched for all five compared tables. | Team; retain the before/after output, container and volume identifiers if captured, and the fingerprint definition. SQL-09 separately tracks selected identifier coverage. |
 | INT-09 | PASS | The team reports that `db-test` was recreated with the same volume before the scheduler started. Subsequent inspection found one scheduler container and one `python run_hourly.py` process, PID 31579. | Team; retain the container and volume identifiers, event times, and `docker ps`/`docker top` outputs. PASS is limited to the observed deployment and time; see §4.2 for the recreation scope and evidence gaps. |
 | INT-10 | PARTIAL | Scheduled success and manual recovery were demonstrated. Automatic recovery after a failed scheduled cycle: NOT TESTED. | Team; retain scheduled success and manual recovery logs. Historical evidence: [failure and manual recovery](evidence/06_Failure_Recovery_Run_History.png). |
+
+**Quality evidence scope:** SQL-02, SQL-03, and SQL-04 use team-provided PowerShell output from `gb-carbon-day3-qc-test` for tested code commit `24cf233565daf14825d8fc5221ded462eceead43`. The later baseline documentation commit `c25908c665ca43c90d06b630e1d698a925d4988f` records earlier results. Row counts reflect the time of each check; exact query execution timestamps were not supplied. The historical quality evidence recorded zero negative Carbon values and zero invalid Generation percentages, and reported zero missing, negative, or direction violations in the Weather checks performed.
+
+**Third scheduled cycle (Team):** It started automatically at `2026-11-23T20:45:52.688684722Z`, about 3599.983 seconds after the second start. Carbon (run 14) and Generation (run 15) succeeded. Weather (run 16) was recorded as `failed` with a finish time and an SSL error. The process exited with code 1; the scheduler logged `WARNING: Ingestion cycle failed with exit code 1` and `Waiting 3597 seconds before next run...`. Whether London changes persisted or rolled back is unverified. A subsequent automatic start after this failure has not been demonstrated. The earlier +462.331-second deviation remains unexplained. Passing the quality checks does not establish successful Weather collection in this cycle.
 
 #### Historical results retained
 
@@ -342,14 +346,14 @@ Failed tests must be reviewed and repeated after the relevant issue is resolved.
 
 **Total Planned Tests:** 23 (13 SQL and 10 integration)
 
-- PASS: 17
-- PARTIAL: 6
+- PASS: 20
+- PARTIAL: 3
 - FAIL: 0
 - NOT TESTED: 0
 
 **Overall Status:** Documentation Updated — Closure Pending
 
-Closure still requires archiving the combined outputs, reconciling the missing SQL-02/03/04 details and SQL-09 identifier coverage, and resolving or explicitly deferring the scheduler items below. Team approval of Day 3 closure is pending.
+Closure still requires archiving the combined outputs, establishing SQL-09 identifier coverage, and resolving or explicitly deferring the scheduler items below. Team approval of Day 3 closure is pending.
 
 | Proposed deferral | Status | Open criterion |
 |---|---|---|
