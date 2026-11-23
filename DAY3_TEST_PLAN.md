@@ -67,7 +67,7 @@ All SQL validation queries are read-only and must be executed against the Postgr
 | SQL-06 | Validate carbon forecast snapshots | No missing or negative required values | PASS |
 | SQL-07 | Check duplicate business keys | 4 rows; all `duplicate_groups = 0` | PASS |
 | SQL-08 | Verify foreign key relationships | 7 expected relationships return PASS | PASS |
-| SQL-09 | Check database persistence | Record counts and selected record identifiers are compared before and after container recreation | PARTIAL |
+| SQL-09 | Check database persistence | Record counts and selected record identifiers are compared before and after container recreation | PASS |
 | SQL-10 | Verify weather coverage | Exactly 3 rows; London, Manchester, and Edinburgh each return PASS | PASS |
 | SQL-11 | Validate ingestion run completion | Completed runs have valid finish times; running and failed runs are reviewed | PASS |
 | SQL-12 | Check orphan records | All seven orphan-record checks return zero orphan records | PASS |
@@ -268,7 +268,7 @@ For each executed test, record:
 | SQL-06 | PASS | Historical check found 194 snapshots, 97 distinct intensity records, two collection timestamps, and zero missing forecasts, negative forecasts, or missing timestamps. | Historical evidence: [snapshot validation](evidence/SQL-06_Snapshot_Validation.png). |
 | SQL-07 | PASS | After the second scheduled cycle, all four tables returned zero duplicate business-key groups. | Team; retain all four query rows. |
 | SQL-08 | PASS | All seven expected foreign-key relationships were verified. | Historical evidence: [foreign keys](evidence/SQL-08_Foreign_Keys.png); team confirmed the result. |
-| SQL-09 | PARTIAL | After PostgreSQL container recreation, counts and fingerprints matched for five tables. | Team; retain before/after results and fingerprint definition. Coverage of selected record identifiers is unverified; review existing evidence before considering any follow-up. |
+| SQL-09 | PASS | After PostgreSQL container recreation, the same volume was retained; counts and ordered full-row MD5 fingerprints, including record identifiers, matched for all five tables. Both comparisons exited 0. | [Archived before/after evidence](evidence/SQL-09_Persistence_Before_After.md). Full-row comparison provides equivalent identifier evidence; execution of the original SQL-09-B identifier-array query is unverified. |
 | SQL-10 | PASS | Three rows passed: Edinburgh 51, London 51, Manchester 51. Exit code 0. | Team; retain the three query rows and exit code. |
 | SQL-11 | PASS | At the time of the team's supplemental PowerShell check, all 13 `validation_result` values were PASS (12 `success`, one `failed`), with exit code 0. No `finished_at` preceded `started_at`. Run 6 remained `failed`. | Team-provided PowerShell output — not yet archived in repository. The repository query checks status and finish-time presence. The supplemental query also flagged `finished_at IS NOT NULL AND finished_at < started_at` as FAIL. Retain that query, the 13 results, and the exit code. PASS applies to the run records at the time of the check. |
 | SQL-12 | PASS | Historical orphan-record checks returned zero for all seven relationships. | Historical evidence: [orphan records](evidence/SQL-12_Orphan_Records.png). |
@@ -279,7 +279,7 @@ For each executed test, record:
 | INT-05 | PASS | Success and failure records were inspectable. SQL-11 validated all 13 run records. | Team; retain the run history and SQL-11 output. |
 | INT-06 | PASS | Python UPSERT Update passed for Carbon, Generation, and Weather using temporary tables and rollback. SQL-07 found zero duplicates after the second automatic cycle. | Team; retain all three UPSERT outputs and the four SQL-07 rows. |
 | INT-07 | PARTIAL | Two automatic cycles completed successfully. Start-to-start interval was 4062.331 s versus 3600 s, a deviation of +462.331 s. Cause UNVERIFIED. | Team; retain both UTC start markers and completion logs. Timing acceptance remains open. |
-| INT-08 | PASS | Data persisted through PostgreSQL container recreation; counts and fingerprints matched for all five compared tables. | Team; retain the before/after output, container and volume identifiers if captured, and the fingerprint definition. SQL-09 separately tracks selected identifier coverage. |
+| INT-08 | PASS | Data persisted through PostgreSQL container recreation; counts and fingerprints matched for all five compared tables. | [Archived before/after evidence](evidence/SQL-09_Persistence_Before_After.md) records the container recreation, retained volume, comparison queries, and results. |
 | INT-09 | PASS | The team reports that `db-test` was recreated with the same volume before the scheduler started. Subsequent inspection found one scheduler container and one `python run_hourly.py` process, PID 31579. | Team; retain the container and volume identifiers, event times, and `docker ps`/`docker top` outputs. PASS is limited to the observed deployment and time; see §4.2 for the recreation scope and evidence gaps. |
 | INT-10 | PARTIAL | Scheduled success and manual recovery were demonstrated. Automatic recovery after a failed scheduled cycle: NOT TESTED. | Team; retain scheduled success and manual recovery logs. Historical evidence: [failure and manual recovery](evidence/06_Failure_Recovery_Run_History.png). |
 
@@ -346,14 +346,14 @@ Failed tests must be reviewed and repeated after the relevant issue is resolved.
 
 **Total Planned Tests:** 23 (13 SQL and 10 integration)
 
-- PASS: 20
-- PARTIAL: 3
+- PASS: 21
+- PARTIAL: 2
 - FAIL: 0
 - NOT TESTED: 0
 
 **Overall Status:** Documentation Updated — Closure Pending
 
-Closure still requires archiving the combined outputs, establishing SQL-09 identifier coverage, and resolving or explicitly deferring the scheduler items below. Team approval of Day 3 closure is pending.
+Closure still requires archiving remaining combined outputs and resolving or explicitly deferring the scheduler items below. Team approval of Day 3 closure is pending.
 
 | Proposed deferral | Status | Open criterion |
 |---|---|---|
