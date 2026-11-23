@@ -69,8 +69,8 @@ docker compose -f compose.test.yaml -p gb-carbon-weather-test run --rm collector
 
 ## Evidence
 
-- `evidence/Day3/06_Failure_Recovery_Run_History.png`
-- `evidence/Day3/05_Post_Recovery_Record_Counts.png`
+- `evidence/06_Failure_Recovery_Run_History.png`
+- `evidence/05_Post_Recovery_Record_Counts.png`
 - `Day3_Docker_Pipeline_Test_Report_with_Evidence.pdf`
 
 Do not rerun merely for documentation. Never commit `.env`, production passwords, or the database volume.
