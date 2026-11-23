@@ -9,7 +9,9 @@
 The complete Docker test environment requires the approved `Dockerfile`, `compose.yaml`, and `.env.example` from Reema's integrated Docker version, together with the required project files. These files are not all included in the `feature/testing-docs` branch alone.
 
 Place the exact tested `compose.test.yaml` alongside the approved `Dockerfile`, `schema.sql`, and `ingest_data.py`. Do not modify approved team code.
+### Python Version Used During Failure Simulation
 
+The exact Git commit of `ingest_data.py` used during the `SIMULATED_API_FAILURE_TEST` execution could not be confirmed from the available test records. Therefore, no specific commit hash is attributed to this test. Compatibility of the tested Python version with the final integrated version will be verified during team integration. No failure test is being repeated solely for this documentation update.
 ### Configure the test password (PowerShell)
 
 Set the test database password locally. Never include a real password in this document or commit `.env`.
