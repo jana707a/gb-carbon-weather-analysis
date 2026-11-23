@@ -159,7 +159,7 @@ A team member reported testing the shared `feature/docker` version with `docker 
 | Ingestion runs | 3, all `success` |
 | Ingestion process | Exit code 0; scheduler logged a wait before the next run |
 
-**Evidence provenance:** These results were reported by Jana based on her local Docker testing. The supporting image (`Day3_Jana_Docker_Integration_Evidence.png`) belongs to Jana's branch and is not included in this branch. It will be reviewed during team integration. These results were not independently rerun for this README. Row counts are specific to that test execution and are not fixed acceptance thresholds because API responses and database contents may change.
+**Evidence provenance:** These results were reported by Jana based on her local Docker testing. The supporting image (`evidence/Day3_Jana_Docker_Integration_Evidence.png`) is currently in the `jana-pipeline` branch and will be available in the combined version after integration. These results were not independently rerun for this README. Row counts are specific to that test execution and are not fixed acceptance thresholds because API responses and database contents may change.
 ## 9. Validation Status and Remaining Work
 
 The project has a prepared `validation_queries.sql` file and `DAY3_TEST_PLAN.md`. The test plan contains 23 planned cases (13 SQL validation cases and 10 integration cases); this count does **not** mean all 23 still need independent execution. Initial Docker startup, connectivity, ingestion, and ingestion logging have already been reported successful by Jana.

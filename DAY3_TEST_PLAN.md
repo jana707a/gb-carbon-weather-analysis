@@ -262,15 +262,15 @@ Statuses distinguish completed evidence from partial checks. A REVIEW is not a P
 | SQL-03 | 2026-11-22/23 | Invalid percentage check reported zero; invalid periods not evidenced | **REVIEW** | Prior terminal outputs | Needs remaining checks |
 | SQL-04 | 2026-11-22/23 | Missing/negative/direction checks reported zero; full query alignment needs review | **REVIEW** | Prior terminal outputs | Needs remaining checks |
 | SQL-05 | 2026-11-22/23 | Runs 1–7 inspected; run 4 intentional failure, 5–7 successes | **PASS** | evidence/06_Failure_Recovery_Run_History.png | Observed evidence; review cited reference |
-| SQL-06 | 2026-11-23 | 194 snapshots; 97 distinct intensity records; 2 distinct collection timestamps; 0 missing forecasts, 0 negative forecasts, and 0 missing timestamps | **PASS** | evidence/Day3/SQL-06_Snapshot_Validation.png | Executed on the isolated gb_energy_test database |
+| SQL-06 | 2026-11-23 | 194 snapshots; 97 distinct intensity records; 2 distinct collection timestamps; 0 missing forecasts, 0 negative forecasts, and 0 missing timestamps | **PASS** | evidence/SQL-06_Snapshot_Validation.png | Executed on the isolated gb_energy_test database |
 | SQL-07 | 2026-11-22/23 | Three business-key duplicate queries returned zero; fourth query not evidenced | **REVIEW** | Prior terminal outputs | Needs remaining checks |
-| SQL-08 | 2026-11-23 | Seven expected FK relationships verified | **PASS** | evidence/Day3/SQL-08_Foreign_Keys.png | Executed on the isolated gb_energy_test database |
+| SQL-08 | 2026-11-23 | Seven expected FK relationships verified | **PASS** | evidence/SQL-08_Foreign_Keys.png | Executed on the isolated gb_energy_test database |
 | SQL-09 | 2026-11-22/23 | Counts and earlier run records persisted after down/up without -v; selected record IDs not compared | **REVIEW** | Prior terminal outputs | Needs remaining checks |
 | SQL-10 | 2026-11-22/23 | 48 records per city in ingestion logs; SQL city coverage query not evidenced | **REVIEW** | PDF §4; main collector logs | Needs remaining checks |
 | SQL-11 | Not verified | No verified completion timestamp consistency query | **PENDING** | None | Not executed |
-| SQL-12 | 2026-11-23 | All seven orphan-record checks returned zero orphan records | **PASS** | evidence/Day3/SQL-12_Orphan_Records.png | Executed on the isolated gb_energy_test database |
+| SQL-12 | 2026-11-23 | All seven orphan-record checks returned zero orphan records | **PASS** | evidence/SQL-12_Orphan_Records.png | Executed on the isolated gb_energy_test database |
 | INT-01 | 2026-11-22/23 | db healthy and collector running | **PASS** | evidence/01_Main_Docker_Containers.png | Observed evidence; review cited reference |
-| INT-02 | 2026-11-22/23 | Fresh isolated DB created 8 tables; seeds 2 sources, 9 fuels, 3 locations | **PASS** | evidence/03_Test_Database_Tables.png; 04_Reference_Data.png | Observed evidence; review cited reference |
+| INT-02 | 2026-11-22/23 | Fresh isolated DB created 8 tables; seeds 2 sources, 9 fuels, 3 locations | **PASS** | evidence/03_Test_Database_Tables.png; evidence/04_Reference_Data.png | Observed evidence; review cited reference |
 | INT-03 | 2026-11-22/23 | Collector connected to gb_energy_test successfully | **PASS** | PDF §4; run logs | Observed evidence; review cited reference |
 | INT-04 | 2026-11-22/23 | Baseline carbon 97, generation 9, weather 144 | **PASS** | PDF §4 | Observed evidence; review cited reference |
 | INT-05 | 2026-11-22/23 | Success runs 1–3 and failed run 4 with error logged | **PASS** | evidence/06_Failure_Recovery_Run_History.png | Observed evidence; review cited reference |
