@@ -3,6 +3,7 @@
 # Data ingestion pipeline
 
 import json
+import os
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -11,10 +12,11 @@ import requests
 
 # Database connection
 DB_CONFIG = {
-    "dbname": "gb_energy_project",
-    "user": "jno",
-    "host": "localhost",
-    "port": 5432,
+    "dbname": os.getenv("PGDATABASE", "gb_energy_project"),
+    "user": os.getenv("PGUSER", "jno"),
+    "host": os.getenv("PGHOST", "localhost"),
+    "port": int(os.getenv("PGPORT", "5432")),
+    "password": os.getenv("PGPASSWORD") or None,
 }
 
 def fetch_live_carbon():
