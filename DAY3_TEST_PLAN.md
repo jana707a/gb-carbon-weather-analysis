@@ -70,7 +70,7 @@ All SQL validation queries are read-only and must be executed against the Postgr
 | SQL-09 | Check database persistence | Record counts and selected record identifiers are compared before and after container recreation | REVIEW |
 | SQL-10 | Verify weather coverage | Exactly 3 rows; London, Manchester, and Edinburgh each return PASS | REVIEW |
 | SQL-11 | Validate ingestion run completion | Completed runs have valid finish times; running and failed runs are reviewed | PENDING |
-| SQL-12 | Check referential integrity | 7 relationships; all `orphan_records = 0` | PASS |
+| SQL-12 | Check orphan records | All seven orphan-record checks return zero orphan records | PASS |
 
 ### 3.1 SQL Test Execution
 
@@ -148,7 +148,12 @@ The following tests will be performed after integrating the team's Python ingest
 
 **Expected Result:** Scheduled ingestion executes at the configured interval.
 
-**Status:** Pending
+**Status:** PASS
+**Actual Result:** Docker logs recorded two main-scheduler executions at 2026-11-22 22:23:40 UTC and 2026-11-22 23:23:40 UTC. The second execution exited with code 0, confirming the configured 60-minute interval.
+
+**Evidence:** PDF §8 and supplied main collector Docker logs.
+
+**Limitation:** This test confirms scheduled execution timing only. It does not demonstrate automatic scheduler recovery after a failed scheduled cycle.
 
 #### INT-09 – Prevent Duplicate Scheduler Instances
 
@@ -164,7 +169,13 @@ The following tests will be performed after integrating the team's Python ingest
 
 **Expected Result:** Only one intended `run_hourly.py` scheduler instance is active in the Docker deployment.
 
-**Status:** Pending
+**Status:** REVIEW
+
+**Actual Result:** One active `run_hourly.py` scheduler process was observed during inspection.
+
+**Evidence:** [07_Active_Scheduler_Process.png](evidence/Day3/07_Active_Scheduler_Process.png)
+
+**Limitation:** This observation does not verify a locking mechanism or prevent concurrent scheduler instances. Duplicate-instance prevention remains unverified.
 
 **Important:** Finding only one scheduler script in the repository does not prove that only one scheduler process is running.
 
@@ -190,7 +201,13 @@ The following tests will be performed after integrating the team's Python ingest
 - A failure in one ingestion cycle does not permanently stop subsequent scheduled executions.
 - The scheduler executes a later cycle without requiring an unplanned manual restart.
 
-**Status:** Pending
+**Status:** REVIEW
+
+**Actual Result:** Run 4 recorded a failed Carbon API ingestion with the error `SIMULATED_API_FAILURE_TEST`. Runs 5–7 completed successfully after manual execution, confirming that ingestion could recover through manual reruns.
+
+**Evidence:** [06_Failure_Recovery_Run_History.png](evidence/Day3/06_Failure_Recovery_Run_History.png); supporting Docker logs and ingestion run records.
+
+**Limitation:** Automatic scheduler recovery after a failed scheduled cycle has not been verified and remains PENDING.
 
 **Important Notes:**
 
@@ -245,13 +262,13 @@ Statuses distinguish completed evidence from partial checks. A REVIEW is not a P
 | SQL-03 | 2026-11-22/23 | Invalid percentage check reported zero; invalid periods not evidenced | **REVIEW** | Prior terminal outputs | Needs remaining checks |
 | SQL-04 | 2026-11-22/23 | Missing/negative/direction checks reported zero; full query alignment needs review | **REVIEW** | Prior terminal outputs | Needs remaining checks |
 | SQL-05 | 2026-11-22/23 | Runs 1–7 inspected; run 4 intentional failure, 5–7 successes | **PASS** | evidence/Day3/06_Failure_Recovery_Run_History.png | Observed evidence; review cited reference |
-| SQL-06 | 2026-11-22/23 | 194 snapshots; 0 invalid forecasts and 0 missing intensity IDs in reported check | **PASS** | Prior terminal output; no dedicated screenshot | Observed evidence; review cited reference |
+| SQL-06 | 2026-11-23 | 194 snapshots; 97 distinct intensity records; 2 distinct collection timestamps; 0 missing forecasts, 0 negative forecasts, and 0 missing timestamps | **PASS** | evidence/Day3/SQL-06_Snapshot_Validation.png | Executed on the isolated gb_energy_test database |
 | SQL-07 | 2026-11-22/23 | Three business-key duplicate queries returned zero; fourth query not evidenced | **REVIEW** | Prior terminal outputs | Needs remaining checks |
-| SQL-08 | 2026-11-22/23 | Seven expected FK relationships verified | **PASS** | Prior terminal output; attach screenshot if required | Observed evidence; review cited reference |
+| SQL-08 | 2026-11-23 | Seven expected FK relationships verified | **PASS** | evidence/Day3/SQL-08_Foreign_Keys.png | Executed on the isolated gb_energy_test database |
 | SQL-09 | 2026-11-22/23 | Counts and earlier run records persisted after down/up without -v; selected record IDs not compared | **REVIEW** | Prior terminal outputs | Needs remaining checks |
 | SQL-10 | 2026-11-22/23 | 48 records per city in ingestion logs; SQL city coverage query not evidenced | **REVIEW** | PDF §4; main collector logs | Needs remaining checks |
 | SQL-11 | Not verified | No verified completion timestamp consistency query | **PENDING** | None | Not executed |
-| SQL-12 | 2026-11-22/23 | Seven reported orphan checks returned zero | **PASS** | Prior terminal output; attach screenshot if required | Observed evidence; review cited reference |
+| SQL-12 | 2026-11-23 | All seven orphan-record checks returned zero orphan records | **PASS** | evidence/Day3/SQL-12_Orphan_Records.png | Executed on the isolated gb_energy_test database |
 | INT-01 | 2026-11-22/23 | db healthy and collector running | **PASS** | evidence/Day3/01_Main_Docker_Containers.png | Observed evidence; review cited reference |
 | INT-02 | 2026-11-22/23 | Fresh isolated DB created 8 tables; seeds 2 sources, 9 fuels, 3 locations | **PASS** | evidence/Day3/03_Test_Database_Tables.png; 04_Reference_Data.png | Observed evidence; review cited reference |
 | INT-03 | 2026-11-22/23 | Collector connected to gb_energy_test successfully | **PASS** | PDF §4; run logs | Observed evidence; review cited reference |
