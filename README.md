@@ -181,7 +181,7 @@ The isolated test environment (`gb-carbon-weather-test`) initialized eight table
 
 The **main** Docker collector separately logged scheduler starts at 2026-11-22 22:23:40 UTC and 23:23:40 UTC and exit code 0 for the second cycle. One scheduler process was observed at inspection time. Neither a cross-process lock nor **automatic scheduler recovery after a failed scheduled cycle** has been verified.
 
-See [the Day 3 test plan](DAY3_TEST_PLAN.md), [test report](Day3_Docker_Pipeline_Test_Report_with_Evidence.pdf), and [Day 3 screenshots](evidence/Day3/). SQL cases are marked individually as PASS, REVIEW, or PENDING according to available results. Evidence from teammates is identified separately from local test runs.
+See [the Day 3 test plan](DAY3_TEST_PLAN.md), [test report](Day3_Docker_Pipeline_Test_Report_with_Evidence.pdf), and [Day 3 screenshots](evidence/). SQL cases are marked individually as PASS, REVIEW, or PENDING according to available results. Evidence from teammates is identified separately from local test runs.
 
 ### Safe isolated failure simulation
 
