@@ -173,7 +173,7 @@ The following tests will be performed after integrating the team's Python ingest
 
 **Actual Result:** One active `run_hourly.py` scheduler process was observed during inspection.
 
-**Evidence:** [07_Active_Scheduler_Process.png](evidence/Day3/07_Active_Scheduler_Process.png)
+**Evidence:** [07_Active_Scheduler_Process.png](evidence/07_Active_Scheduler_Process.png)
 
 **Limitation:** This observation does not verify a locking mechanism or prevent concurrent scheduler instances. Duplicate-instance prevention remains unverified.
 
