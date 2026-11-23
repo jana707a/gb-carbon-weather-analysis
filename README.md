@@ -93,7 +93,7 @@ The approved schema includes eight tables:
 7. `weather_hourly`
 8. `ingestion_runs`
 
-The design specifies seven foreign-key relationships. The actual table, constraint, and seed-data checks remain part of the pending SQL validation.
+The database schema defines seven foreign-key relationships across the eight tables. Day 3 isolated database testing verified all eight tables, the seven expected foreign-key relationships, and the reference data (2 sources, 9 fuel types, and 3 locations). Other SQL validation cases remain under REVIEW or PENDING as documented in DAY3_TEST_PLAN.md.
 
 The collector uses UPSERT logic for carbon intensity, generation mix, and weather data. Carbon forecast snapshots use `ON CONFLICT DO NOTHING` for the `(intensity_id, collected_at)` key.
 
@@ -135,8 +135,14 @@ To stop services while retaining the named volume:
 ```bash
 docker compose down
 ```
+To start the services again without deleting the existing database volume:
 
-**Do not use `docker compose down -v` during persistence testing:** the `-v` option removes named volumes. Initialization scripts run when PostgreSQL initializes a fresh data directory; they are not automatically rerun against an existing populated volume.
+```bash
+docker compose up -d
+docker compose ps
+```
+The existing PostgreSQL data is retained as long as the named volume is not removed.
+ **Do not use `docker compose down -v` during persistence testing:** the `-v` option removes named volumes. Initialization scripts run when PostgreSQL initializes a fresh data directory; they are not automatically rerun against an existing populated volume.
 
 ## 8. Initial Integration Evidence
 
@@ -179,13 +185,24 @@ See [the Day 3 test plan](DAY3_TEST_PLAN.md), [test report](Day3_Docker_Pipeline
 
 ### Safe isolated failure simulation
 
-The separate test Compose configuration is `compose.test.yaml`, using a separate Compose project, database `gb_energy_test`, `db-test` service and named test volume. Do **not** point this command at the production database. The test collector should be a manually invoked process rather than a second scheduler.
+The full Docker test environment requires the approved `Dockerfile`, `compose.yaml`, and `.env.example` from Reema's integrated Docker version, together with the required project files. These files are not all included in the `feature/testing-docs` branch alone.
 
-```powershell
-docker compose -f compose.test.yaml -p gb-carbon-weather-test config
+The isolated test environment uses `compose.test.yaml`, a separate Compose project named `gb-carbon-weather-test`, the test database `gb_energy_test`, the `db-test` service, and a dedicated named volume.
+
+The test environment must remain separate from the main project database. The `collector-test` service is used for manually controlled testing and must not start a second hourly scheduler.
+
+$secure = Read-Host "Enter test database password" -AsSecureString
+$env:TEST_PGPASSWORD = [System.Net.NetworkCredential]::new("", $secure).Password
+
+docker compose -f compose.test.yaml -p gb-carbon-weather-test config --quiet
+
+docker compose -f compose.test.yaml -p gb-carbon-weather-test up -d db-test
+
 docker compose -f compose.test.yaml -p gb-carbon-weather-test ps
+
+docker compose -f compose.test.yaml -p gb-carbon-weather-test exec db-test pg_isready -U gb_energy_test_user -d gb_energy_test
+
 docker compose -f compose.test.yaml -p gb-carbon-weather-test run --rm collector-test python -c "import ingest_data; ingest_data.run_live_carbon_ingestion(fetch_function=lambda: (_ for _ in ()).throw(RuntimeError('SIMULATED_API_FAILURE_TEST')))"
-```
 
 The failure command intentionally exits nonzero; confirm run status and message in the **test** database. For full reproducible steps, see [Day 3 Failure Simulation Procedure](DAY3_FAILURE_SIMULATION.md). Never commit `.env` or real credentials.
 
