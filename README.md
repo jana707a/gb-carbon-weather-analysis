@@ -93,7 +93,7 @@ The approved schema includes eight tables:
 7. `weather_hourly`
 8. `ingestion_runs`
 
-The database schema defines seven foreign-key relationships across the eight tables. Day 3 isolated database testing verified all eight tables, the seven expected foreign-key relationships, and the reference data (2 sources, 9 fuel types, and 3 locations). Other SQL validation cases remain under REVIEW or PENDING as documented in DAY3_TEST_PLAN.md.
+The database schema defines seven foreign-key relationships across the eight tables. Day 3 isolated database testing verified all eight tables, the seven expected foreign-key relationships, and the reference data (2 sources, 9 fuel types, and 3 locations). All 13 SQL validation cases are recorded as PASS in the final integrated Day 3 results. See [the Day 3 test results](DAY3_TEST_PLAN.md#51-test-execution-results) for evidence and scope.
 
 The collector uses UPSERT logic for carbon intensity, generation mix, and weather data. Carbon forecast snapshots use `ON CONFLICT DO NOTHING` for the `(intensity_id, collected_at)` key.
 
@@ -182,7 +182,7 @@ The results below refer to `integration/day3` at `24cf233565daf14825d8fc5221ded4
 
 Retal's earlier isolated environment (`gb-carbon-weather-test`) initialized eight tables and reference data (2 sources, 9 fuel types, 3 locations). Baseline ingestion created 97 carbon records, 9 generation records, and 144 weather records. The injected `SIMULATED_API_FAILURE_TEST` was logged as failed run 4 with unchanged original data counts; manual runs 5–7 succeeded.
 
-The earlier main Docker collector logged scheduler starts at 2026-11-22 22:23:40 UTC and 23:23:40 UTC, with exit code 0 for the second cycle. These observations have a separate scope from the combined test run above.
+The earlier main Docker collector logged scheduler starts at 2026-11-22 22:23:40 UTC and 23:23:40 UTC, with exit code 0 for the second cycle. The historical PDF records INT-07 as PASS for that November 22 main-collector observation window. The final integrated Day 3 assessment remains PARTIAL because the first observed start-to-start interval exceeded the configured hour by 462.331 seconds. The cause is UNVERIFIED, and the investigation is deferred to Day 4.
 
 See the [historical test report](Day3_Docker_Pipeline_Test_Report_with_Evidence.pdf) and [Day 3 screenshots](evidence/).
 
