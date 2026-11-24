@@ -1,6 +1,6 @@
 # Great Britain Carbon Intensity and Weather Data Analysis
 
-**Documentation Status:** Documentation Updated — Closure Pending. See `DAY3_TEST_PLAN.md` §5.1.
+**Documentation Status:** Day 3 Closed — INT-07 Follow-up Deferred to Day 4. See `DAY3_TEST_PLAN.md` §5.5.
 
 ## 1. Project Overview
 
@@ -162,7 +162,7 @@ A team member reported testing the shared `feature/docker` version with `docker 
 **Evidence provenance:** These results were reported by Jana based on her local Docker testing. The [supporting image](evidence/Day3_Jana_Docker_Integration_Evidence.png) is included in the combined branch as historical evidence. These results were not independently rerun for this README. Row counts are specific to that test execution and are not fixed acceptance thresholds because API responses and database contents may change.
 ## 9. Validation Status and Remaining Work
 
-**Documentation Updated — Closure Pending**
+**Day 3 Closed — INT-07 Follow-up Deferred to Day 4**
 
 The results below refer to `integration/day3` at `24cf233565daf14825d8fc5221ded462eceead43`, in `gb-carbon-day3-qc-test`. Evidence source: Team-provided PowerShell output — not yet archived in repository. The [test plan](DAY3_TEST_PLAN.md#51-test-execution-results) identifies the original outputs to archive and distinguishes them from historical evidence.
 
@@ -170,11 +170,11 @@ The results below refer to `integration/day3` at `24cf233565daf14825d8fc5221ded4
 - SQL-07 returned zero duplicate groups for all four tables. SQL-10 returned three PASS rows with 51 records each for Edinburgh, London, and Manchester. The team's supplemental SQL-11 check returned PASS for all 13 run records (12 `success`, one `failed`), with exit code 0 and no `finished_at` earlier than `started_at` at the time of the check. Run 6 remained `failed`.
 - PostgreSQL container recreation retained the test volume. Counts and ordered full-row fingerprints, including record identifiers, matched for all five tables (SQL-09 and INT-08 PASS). See the [archived before/after evidence](evidence/SQL-09_Persistence_Before_After.md).
 - INT-09 passed at the time of inspection in `gb-carbon-day3-qc-test`: one scheduler container and one `python run_hourly.py` process (PID 31579). The team reports that `db-test` was recreated with the same volume before the scheduler started. The observation does not establish continuous single-instance operation or cross-process locking.
-- INT-07 remains PARTIAL. The first two automatic cycles completed successfully, with a start-to-start interval of 4062.331 seconds (+462.331 seconds; cause UNVERIFIED). The third started at `2026-11-23T20:45:52.688684722Z`, about 3599.983 seconds after the second start. Carbon (run 14) and Generation (run 15) succeeded; Weather (run 16) was logged as `failed` with a finish time and an SSL error. The process exited with code 1 and the scheduler logged `WARNING: Ingestion cycle failed with exit code 1` and `Waiting 3597 seconds before next run...`. Persistence of the London changes is unverified. INT-07 timing deferral remains PENDING APPROVAL.
+- INT-07 remains PARTIAL. The first two automatic cycles completed successfully, with a start-to-start interval of 4062.331 seconds (+462.331 seconds; cause UNVERIFIED). The third started at `2026-11-23T20:45:52.688684722Z`, about 3599.983 seconds after the second start. Carbon (run 14) and Generation (run 15) succeeded; Weather (run 16) was logged as `failed` with a finish time and an SSL error. The process exited with code 1 and the scheduler logged `WARNING: Ingestion cycle failed with exit code 1` and `Waiting 3597 seconds before next run...`. Persistence of the London changes is unverified. The integration and QC lead reported team approval to defer the INT-07 timing investigation to Day 4. The [timing evidence](evidence/INT-07_Scheduler_Interval_Review.md) records all four UTC starts and the three intervals. INT-07 remains PARTIAL.
 - INT-10 passed: the scheduler log records a fourth cycle starting automatically at `2026-11-23T21:45:52.696673809Z`, about 3600.008 seconds after the third cycle started. Carbon 17, Generation 18, and Weather 19 succeeded; the cycle exited 0 and returned to waiting. The integration and QC lead reported that Jana, Reema, and Retal accepted the natural Weather failure as the procedural substitute. See the [archived recovery evidence](evidence/INT-10_Scheduler_Failure_Recovery.md) for the source and limits of that approval and of the restart evidence.
 - SQL-02, SQL-03, and SQL-04 passed in `gb-carbon-day3-qc-test`, each with exit code 0. Counts at the time of the checks were 105 Carbon records, 36 Generation records, and 51 Weather records in each of the three cities. The schema permits the 99 missing Carbon actual values; their temporal distribution is unverified. The quality checks do not change the third cycle's Weather failure. Exact query execution timestamps were not supplied. The tested code commit is identified above; `c25908c665ca43c90d06b630e1d698a925d4988f` is the later baseline documentation commit.
 
-**Current summary:** 23 tests (13 SQL, 10 integration) — 22 PASS, 1 PARTIAL, 0 FAIL, 0 NOT TESTED. Team approval of Day 3 closure is pending.
+**Current summary:** 23 tests (13 SQL, 10 integration) — 22 PASS, 1 PARTIAL, 0 FAIL, 0 NOT TESTED. Day 3 work is closed with the INT-07 follow-up open, as reported by the integration and QC lead. Original team approval messages were not independently reviewed.
 
 **Known limitation:** Carbon intensity and generation mix share the `carbon_intensity` data-source ID in `ingestion_runs`. Use supporting logs and data tables to distinguish their operations.
 

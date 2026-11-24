@@ -32,7 +32,7 @@ The objectives of Day 3 testing are to:
 - **Scheduler:** `run_hourly.py`
 - **Project Repository:** `gb-carbon-weather-analysis`
 
-**Execution Status:** Documentation Updated — Closure Pending. See §5.1 for current results and §5.5 for open criteria.
+**Execution Status:** Day 3 Closed — INT-07 Follow-up Deferred to Day 4. See §5.1 for results and §5.5 for the closure decision and follow-up.
 
 Tests will be executed after the team's Docker environment and scheduled ingestion pipeline are integrated.
 
@@ -150,9 +150,9 @@ The following tests will be performed after integrating the team's Python ingest
 
 **Status:** PARTIAL
 
-**Combined result:** Two automatic cycles completed successfully. The observed start-to-start interval was 4062.331 seconds against the configured 3600 seconds (+462.331 seconds). Cause: UNVERIFIED. Timing acceptance remains open.
+**Combined result:** Four automatic starts were recorded. The three start-to-start intervals were 4062.331208455, 3599.983193687, and 3600.007989087 seconds. The last two are consistent with hourly timing in practice. The first was late by approximately 462.331 seconds, and its cause remains UNVERIFIED. Timing acceptance remains open for Day 4.
 
-**Evidence:** Team-provided PowerShell output — not yet archived in repository. The earlier main-collector result remains in the historical results under §5.1.
+**Evidence:** [Archived combined scheduler timing review](evidence/INT-07_Scheduler_Interval_Review.md). The earlier main-collector result remains in the historical results under §5.1.
 
 
 #### INT-09 – Prevent Duplicate Scheduler Instances
@@ -278,7 +278,7 @@ For each executed test, record:
 | INT-04 | PASS | Carbon, Generation, and Weather ingested successfully. The second automatic cycle recorded successful runs 11–13. | Team; retain collector output and the corresponding run IDs. |
 | INT-05 | PASS | Success and failure records were inspectable. SQL-11 validated all 13 run records. | Team; retain the run history and SQL-11 output. |
 | INT-06 | PASS | Python UPSERT Update passed for Carbon, Generation, and Weather using temporary tables and rollback. SQL-07 found zero duplicates after the second automatic cycle. | Team; retain all three UPSERT outputs and the four SQL-07 rows. |
-| INT-07 | PARTIAL | Two automatic cycles completed successfully. Start-to-start interval was 4062.331 s versus 3600 s, a deviation of +462.331 s. Cause UNVERIFIED. | Team; retain both UTC start markers and completion logs. Timing acceptance remains open. |
+| INT-07 | PARTIAL | Four automatic starts produced intervals of 4062.331208455, 3599.983193687, and 3600.007989087 seconds. The first deviation was +462.331 seconds; its cause is UNVERIFIED. | [Archived timing evidence](evidence/INT-07_Scheduler_Interval_Review.md). Follow-up deferred to Day 4 as reported by the integration and QC lead. |
 | INT-08 | PASS | Data persisted through PostgreSQL container recreation; counts and fingerprints matched for all five compared tables. | [Archived before/after evidence](evidence/SQL-09_Persistence_Before_After.md) records the container recreation, retained volume, comparison queries, and results. |
 | INT-09 | PASS | The team reports that `db-test` was recreated with the same volume before the scheduler started. Subsequent inspection found one scheduler container and one `python run_hourly.py` process, PID 31579. | Team; retain the container and volume identifiers, event times, and `docker ps`/`docker top` outputs. PASS is limited to the observed deployment and time; see §4.2 for the recreation scope and evidence gaps. |
 | INT-10 | PASS | Third scheduled cycle: Weather SSL failure, exit 1, and a 3597-second wait. Fourth cycle: automatic start about 3600.008 seconds after the third began, successful runs 17–19, exit 0, and return to waiting. | [Archived scheduler recovery evidence](evidence/INT-10_Scheduler_Failure_Recovery.md). The team approved the natural-failure substitute as reported by the integration and QC lead; original approval messages were not reviewed. |
@@ -351,13 +351,13 @@ Failed tests must be reviewed and repeated after the relevant issue is resolved.
 - FAIL: 0
 - NOT TESTED: 0
 
-**Overall Status:** Documentation Updated — Closure Pending
+**Overall Status:** Day 3 Closed — INT-07 Follow-up Deferred to Day 4
 
-Closure still requires archiving remaining combined outputs and resolving or explicitly deferring the INT-07 timing item below. Team approval of Day 3 closure is pending.
+The integration and QC lead reported that the team agreed to close Day 3 work with the INT-07 timing investigation deferred to Day 4. This records the lead's report; original team messages were not independently reviewed. INT-07 remains PARTIAL.
 
-| Proposed deferral | Status | Open criterion |
+| Day 4 follow-up | Owner | Open criterion and action |
 |---|---|---|
-| INT-07 timing | PENDING APPROVAL | Document a follow-up assessment of the observed +462.331-second deviation and resolve cadence acceptance. |
+| INT-07 — first start-to-start interval was +462.331 seconds late | Jana, for scheduler and Python integration, as assigned in the Seven-Day Project Plan (Jana task 17). | Criterion: scheduled ingestion runs at the configured 3600-second interval. Investigate the initial delay and verify cadence stability. Close INT-07 only after sufficient new evidence is evaluated against the original criterion. [Timing evidence](evidence/INT-07_Scheduler_Interval_Review.md). |
 
 **Known Limitation:** Carbon Intensity and Generation Mix share `source_name = carbon_intensity` in `ingestion_runs`. Use supporting logs and data tables to distinguish the operations.
 
