@@ -22,6 +22,7 @@ services:
       PGDATABASE: gb_energy_test
       PGUSER: gb_energy_test_user
       PGPASSWORD: ${TEST_PGPASSWORD:?Set TEST_PGPASSWORD in .env}
+      GENERATION_HISTORY_FROM_UTC: "${GENERATION_HISTORY_FROM_UTC:-}"
     depends_on:
       db-test:
         condition: service_healthy

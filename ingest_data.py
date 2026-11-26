@@ -4,8 +4,10 @@
 
 import json
 import os
+import re
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from datetime import datetime, timezone
 
 import psycopg
 import requests
@@ -51,33 +53,155 @@ def fetch_live_carbon():
     collected_at = datetime.now(timezone.utc)
     return records, collected_at
 
-def fetch_live_generation():
-    """Fetch current generation mix directly from the API."""
-    url = "https://api.carbonintensity.org.uk/generation"
+HALF_HOUR = timedelta(minutes=30)
+GENERATION_FUELS = {
+    "biomass", "coal", "imports", "gas", "nuclear",
+    "other", "hydro", "solar", "wind",
+}
 
+
+def _generation_utc(value):
+    if not isinstance(value, str) or not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})",
+        value,
+    ):
+        raise ValueError("Invalid Generation timestamp")
+    return datetime.fromisoformat(value).astimezone(timezone.utc)
+
+
+def _generation_cutover(value):
+    try:
+        cutover = _generation_utc(value)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("Set GENERATION_HISTORY_FROM_UTC to an approved UTC hour") from exc
+    if cutover != cutover.replace(minute=0, second=0, microsecond=0):
+        raise ValueError("GENERATION_HISTORY_FROM_UTC must be on a UTC hour boundary")
+    return cutover
+
+
+def _generation_window(now, cutover):
+    if now.utcoffset() is None:
+        raise ValueError("Generation clock must be timezone-aware")
+    end = now.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    return max(end - timedelta(hours=3), _generation_cutover(cutover)), end
+
+
+def _generation_fuels(rows):
+    if not isinstance(rows, list):
+        raise ValueError("Invalid Generation fuel list")
+    accepted = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid Generation fuel row")
+        fuel, value = row.get("fuel"), row.get("perc")
+        if not isinstance(fuel, str) or fuel not in GENERATION_FUELS or fuel in accepted:
+            raise ValueError("Unknown or duplicate Generation fuel")
+        if type(value) is int:
+            value = Decimal(value)
+        if not isinstance(value, Decimal) or not value.is_finite() or not 0 <= value <= 100:
+            raise ValueError("Invalid Generation percentage")
+        try:
+            representable = value == value.quantize(Decimal("0.01"))
+        except InvalidOperation as exc:
+            raise ValueError("Unrepresentable Generation percentage") from exc
+        if not representable:
+            raise ValueError("Unrepresentable Generation percentage")
+        accepted[fuel] = value
+    if accepted.keys() != GENERATION_FUELS:
+        raise ValueError("Missing Generation fuel")
+    return [{"fuel": fuel, "perc": value} for fuel, value in accepted.items()]
+
+
+def _select_generation_periods(payload, start, end):
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise ValueError("Historical Generation response must contain a data array")
+    slots = {start + i * HALF_HOUR: [] for i in range((end - start) // HALF_HOUR)}
+    invalid, overlaps = set(), set()
+    ignored = 0
+    for row in payload["data"]:
+        if not isinstance(row, dict):
+            raise ValueError("Unattributable Generation period")
+        a, b = _generation_utc(row.get("from")), _generation_utc(row.get("to"))
+        if b <= a:
+            slot = next((s for s in slots if s <= a < s + HALF_HOUR), None)
+            if slot is None:
+                raise ValueError("Unattributable invalid Generation interval")
+            invalid.add(slot)
+        elif b <= start or a >= end:
+            ignored += 1
+        elif a in slots and b == a + HALF_HOUR:
+            slots[a].append(row)
+        else:
+            overlaps.update(s for s in slots if a < s + HALF_HOUR and b > s)
+
+    selected, missing, duplicates = [], [], []
+    for a, rows in slots.items():
+        if len(rows) > 1:
+            duplicates.append(a)
+        elif a in invalid or a in overlaps:
+            continue
+        elif not rows:
+            missing.append(a)
+        else:
+            try:
+                fuels = _generation_fuels(rows[0].get("generationmix"))
+            except ValueError:
+                invalid.add(a)
+                continue
+            selected.append({"from": a, "to": a + HALF_HOUR, "generationmix": fuels})
+
+    warning_band = Decimal("1.00")
+    percentage_warnings = []
+    for period in selected:
+        total = sum(item["perc"] for item in period["generationmix"])
+        deviation = total - Decimal("100")
+        if abs(deviation) > warning_band:
+            percentage_warnings.append({
+                "from": period["from"].isoformat(),
+                "sum": str(total),
+                "deviation_pp": str(deviation),
+            })
+
+    quality = "NOT_EVALUATED"
+    if selected:
+        quality = "WARNING" if percentage_warnings else "WITHIN_BAND"
+    coverage = {
+        "from": start.isoformat(),
+        "to": end.isoformat(),
+        "expected_periods": len(slots),
+        "valid_periods": len(selected),
+        "missing": [a.isoformat() for a in missing],
+        "invalid": [a.isoformat() for a in sorted(invalid)],
+        "duplicate": [a.isoformat() for a in duplicates],
+        "non_aligned_overlap": [a.isoformat() for a in sorted(overlaps)],
+        "ignored_outside": ignored,
+        "coverage": "COMPLETE" if len(selected) == len(slots) else "PARTIAL",
+        "percentage_quality": {
+            "status": quality,
+            "warning_threshold_pp": str(warning_band),
+            "warnings": percentage_warnings,
+        },
+    }
+    return selected, coverage
+
+
+def fetch_live_generation(start, end):
+    start_path = start.strftime("%Y-%m-%dT%H:%MZ")
+    end_path = end.strftime("%Y-%m-%dT%H:%MZ")
+    url = f"https://api.carbonintensity.org.uk/generation/{start_path}/{end_path}"
     response = requests.get(
         url,
         headers={
             "Accept": "application/json",
-            "User-Agent": "GB-Energy-Student-Project/1.0"
+            "User-Agent": "GB-Energy-Student-Project/1.0",
         },
-        timeout=25
+        timeout=25,
+        allow_redirects=False,
     )
-
     response.raise_for_status()
-    payload = response.json()
-    data = payload["data"]
-
-    if not isinstance(data, dict):
-        raise ValueError("Invalid generation data format")
-
-    if not isinstance(data.get("generationmix"), list):
-        raise ValueError("Generation mix list is missing")
-
-    if not data["generationmix"]:
-        raise ValueError("Generation mix is empty")
-
-    return data
+    if response.status_code != 200:
+        raise ValueError(f"Unexpected Generation HTTP status: {response.status_code}")
+    return _select_generation_periods(response.json(parse_float=Decimal), start, end)
 
 def fetch_live_weather(latitude, longitude):
     """Fetch 48 hours of weather data from Open-Meteo."""
@@ -440,7 +564,7 @@ def ingest_generation(data=None):
     """Insert or update electricity generation mix records."""
     if data is None:
         data = load_json("generation_current.json")["data"]
-
+    periods = [data] if isinstance(data, dict) else data
 
     with psycopg.connect(**DB_CONFIG) as conn:
         source_row = conn.execute(
@@ -463,7 +587,11 @@ def ingest_generation(data=None):
         inserted_rows = 0
         updated_rows = 0
 
-        for item in data["generationmix"]:
+        for period, item in (
+            (period, item)
+            for period in periods
+            for item in period["generationmix"]
+        ):
             fuel = item["fuel"]
 
 
@@ -482,8 +610,8 @@ def ingest_generation(data=None):
                 (
                     source_id,
                     fuel_ids[fuel],
-                    data["from"],
-                    data["to"]
+                    period["from"],
+                    period["to"]
                 )
             ).fetchone()
 
@@ -508,8 +636,8 @@ def ingest_generation(data=None):
                 (
                     source_id,
                     fuel_ids[fuel],
-                    data["from"],
-                    data["to"],
+                    period["from"],
+                    period["to"],
                     item["perc"]
                 )
             )
@@ -528,14 +656,22 @@ def ingest_generation(data=None):
     print("Generation updated:", updated_rows)
     return inserted_rows, updated_rows
 
-def run_live_generation_ingestion():
+def run_live_generation_ingestion(cutover=None):
     """Fetch, store, and log one live generation ingestion run."""
+    if cutover is None:
+        cutover = os.getenv("GENERATION_HISTORY_FROM_UTC")
+    start, end = _generation_window(datetime.now(timezone.utc), cutover)
+    if start >= end:
+        print("Generation response coverage: NOT_DUE (cutover has no closed hours)", flush=True)
+        return
+
     run_id = start_ingestion_run("carbon_intensity")
-
     try:
-        data = fetch_live_generation()
-
-        inserted, updated = ingest_generation(data)
+        periods, coverage = fetch_live_generation(start, end)
+        print("Generation response coverage: " + json.dumps(coverage), flush=True)
+        if not periods:
+            raise ValueError("No valid Generation periods in requested window")
+        inserted, updated = ingest_generation(periods)
 
         finish_ingestion_run(
             run_id,
@@ -788,9 +924,16 @@ def run_live_weather_ingestion():
         raise
 
 
-if __name__ == "__main__":
+def run_live_pipeline():
+    """Validate configuration before any live collection or database work."""
+    cutover = os.getenv("GENERATION_HISTORY_FROM_UTC")
+    _generation_cutover(cutover)
     test_connection()
     run_live_carbon_ingestion()
-    run_live_generation_ingestion()
+    run_live_generation_ingestion(cutover)
     run_live_weather_ingestion()
+
+
+if __name__ == "__main__":
+    run_live_pipeline()
 
