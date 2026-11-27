@@ -187,6 +187,12 @@ The results below refer to `integration/day3` at `24cf233565daf14825d8fc5221ded4
 
 **Known limitation:** Carbon intensity and generation mix share the `carbon_intensity` data-source ID in `ingestion_runs`. Use supporting logs and data tables to distinguish their operations.
 
+### Day 4 alignment and validation
+
+The approved [Day 4 alignment and validation notes](docs/day4-alignment-and-validation.md) describe the T1 analytical rules, accepted T2 results and remaining evidence limits. The [patched T2 Alignment SQL](sql/t2/alignment-check.sql) is a read-only psql reference with explicit transaction-local approval and UTC window requirements. Day 5 dashboard queries will use the accepted analytical rules with their own parameters.
+
+The J2 and I2 technical decisions are recorded with their limitations. Repository integration, deployment and operational activation remain separate milestones. Final Day 4 closure still depends on Reema's R2 disposition and integration acceptance.
+
 ## Historical Day 3 Evidence (2026-11-22/23)
 
 Retal's earlier isolated environment (`gb-carbon-weather-test`) initialized eight tables and reference data (2 sources, 9 fuel types, 3 locations). Baseline ingestion created 97 carbon records, 9 generation records, and 144 weather records. The injected `SIMULATED_API_FAILURE_TEST` was logged as failed run 4 with unchanged original data counts; manual runs 5–7 succeeded.
