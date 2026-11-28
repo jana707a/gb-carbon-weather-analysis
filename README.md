@@ -28,9 +28,13 @@ Python retrieves data from public APIs and stores it in PostgreSQL. Docker Compo
 The project uses the [Carbon Intensity API](https://carbonintensity.org.uk/) to retrieve:
 
 - Carbon intensity forecasts for a 48-hour forward window and actual values when provided.
-- The current electricity generation mix, including percentages by fuel type.
+- Historical electricity generation mix, including percentages by fuel type.
 
-The Python collector calls the `/intensity/{timestamp}/fw48h` and `/generation` endpoints. The number of returned carbon records can vary.
+The collector calls `/intensity/{timestamp}/fw48h` for Carbon and `/generation/{from}/{to}` for Generation. The number of Carbon records can vary. An unavailable Carbon Actual value is stored as `NULL` if no actual value is known. An update with an unavailable Actual preserves any previously stored Actual.
+
+For Generation, `H` is the current UTC hour boundary. The collector requests `[max(H−3h, Cutover), H)` and does not automatically retrieve periods before Cutover. If no eligible hour has closed, it reports `NOT_DUE` and makes no Generation request. Successive windows overlap and can recover missing periods if the source supplies them later. Complete long-term coverage is not guaranteed.
+
+Response coverage describes valid periods in the current response. Database coverage describes valid periods already stored for the requested window. The collector stores valid periods from partial responses. It warns when the total for a period differs from 100% by more than one percentage point and preserves source percentages without normalization.
 
 ### 3.2 Open-Meteo API
 
@@ -65,7 +69,7 @@ A weather record is rejected if all five measurements are missing; partially mis
 The implemented ingestion flow is:
 
 1. `run_hourly.py` starts `ingest_data.py` as a subprocess.
-2. `ingest_data.py` connects to PostgreSQL and retrieves carbon intensity, generation mix, and weather data from the APIs.
+2. `ingest_data.py` validates `GENERATION_HISTORY_FROM_UTC` before connecting to PostgreSQL or collecting data, then processes Carbon Intensity, Historical Generation, and Weather.
 3. API responses are validated, and records are inserted or updated using PostgreSQL `ON CONFLICT` operations.
 4. Carbon forecasts are also recorded in `carbon_forecast_snapshots` when forecast values are present.
 5. Each source ingestion attempt is logged in `ingestion_runs` with a final `success` or `failed` status when the logging operation completes.
@@ -118,7 +122,12 @@ PGPORT=5432
 PGDATABASE=gb_energy_project
 PGUSER=gb_energy_user
 PGPASSWORD=replace_with_a_private_password
+GENERATION_HISTORY_FROM_UTC=
 ```
+
+Set `GENERATION_HISTORY_FROM_UTC` in the private `.env` for the main Collector before activation. Use an explicit UTC timestamp on an hour boundary in the form `YYYY-MM-DDTHH:00:00Z`. An empty, missing, or invalid value stops the pipeline before a database connection or API call.
+
+Choose the first UTC hour boundary at or after the approved deployment activation time. If activation moves, confirm the value again before starting. Do not reuse the isolated smoke-test cutover or use deployment to backfill historical Day 3 data.
 
 ### Run the integrated services
 
@@ -178,6 +187,12 @@ The results below refer to `integration/day3` at `24cf233565daf14825d8fc5221ded4
 
 **Known limitation:** Carbon intensity and generation mix share the `carbon_intensity` data-source ID in `ingestion_runs`. Use supporting logs and data tables to distinguish their operations.
 
+### Day 4 alignment and validation
+
+The approved [Day 4 alignment and validation notes](docs/day4-alignment-and-validation.md) describe the T1 analytical rules, accepted T2 results and remaining evidence limits. The [patched T2 Alignment SQL](sql/t2/alignment-check.sql) is a read-only psql reference with explicit transaction-local approval and UTC window requirements. Day 5 dashboard queries will use the accepted analytical rules with their own parameters.
+
+The J2 and I2 technical decisions are recorded with their limitations. Repository integration, deployment and operational activation remain separate milestones. Final Day 4 closure still depends on Reema's R2 disposition and integration acceptance.
+
 ## Historical Day 3 Evidence (2026-11-22/23)
 
 Retal's earlier isolated environment (`gb-carbon-weather-test`) initialized eight tables and reference data (2 sources, 9 fuel types, 3 locations). Baseline ingestion created 97 carbon records, 9 generation records, and 144 weather records. The injected `SIMULATED_API_FAILURE_TEST` was logged as failed run 4 with unchanged original data counts; manual runs 5–7 succeeded.
@@ -186,6 +201,10 @@ The earlier main Docker collector logged scheduler starts at 2026-11-22 22:23:40
 
 See the [historical test report](Day3_Docker_Pipeline_Test_Report_with_Evidence.pdf) and [Day 3 screenshots](evidence/).
 
+
+### Future isolated Collector runs
+
+For a full pipeline run with `compose.test.yaml`, set `GENERATION_HISTORY_FROM_UTC` explicitly in the calling environment or in a private test environment file passed with `--env-file`. Compose forwards it to `collector-test`. An omitted value stays empty and the full pipeline fails fast. Choose an explicit cutover for each approved test environment.
 
 ### Historical isolated failure simulation — gb-carbon-weather-test
 
