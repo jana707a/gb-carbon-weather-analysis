@@ -1,6 +1,6 @@
 # Great Britain Carbon Intensity and Weather Data Analysis
 
-**Documentation Status:** Day 3 Closed — INT-07 Follow-up Deferred to Day 4. See `DAY3_TEST_PLAN.md` §5.5.
+**Documentation status:** The historical Day 4 record is closed. S0–S4 are accepted within their documented verification scopes. See the [accepted architecture and artifact inventory](docs/s5-accepted-architecture.md), [reconciled ERD](ER_DIAGRAM.md) and [Weather validation review](docs/s5-weather-validation.md). The serving layer is deferred.
 
 ## 1. Project Overview
 
@@ -182,7 +182,7 @@ The results below refer to `integration/day3` at `24cf233565daf14825d8fc5221ded4
 
 The approved [Day 4 alignment and validation notes](docs/day4-alignment-and-validation.md) describe the T1 analytical rules, accepted T2 results and remaining evidence limits. The [patched T2 Alignment SQL](sql/t2/alignment-check.sql) is a read-only psql reference with explicit transaction-local approval and UTC window requirements. Day 5 dashboard queries will use the accepted analytical rules with their own parameters.
 
-The J2 and I2 technical decisions are recorded with their limitations. Repository integration, deployment and operational activation remain separate milestones. Final Day 4 closure still depends on Reema's R2 disposition and integration acceptance.
+The historical J2 and I2 decisions retain their original limitations. Integration closed the Day 4 engineering record at 13/13, with Jana's independent R2 as the official technical outage and recovery reference. The historical closure applies to the Day 4 record. Remediation acceptance and operational activation have separate gates.
 
 ## Historical Day 3 Evidence (2026-11-22/23)
 
