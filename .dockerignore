@@ -1,9 +1,6 @@
-.venv/
-__pycache__/
-*.pyc
-.env
-.git/
-.gitignore
-.DS_Store
-.idea/
-evidence/
+# Only these inputs are needed by the collector image.
+**
+!Dockerfile
+!requirements.lock
+!ingest_data.py
+!run_hourly.py

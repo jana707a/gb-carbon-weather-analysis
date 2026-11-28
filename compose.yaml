@@ -1,7 +1,7 @@
 
 services:
   db:
-    image: postgres:18
+    image: postgres:18@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
     environment:
       POSTGRES_DB: gb_energy_project
       POSTGRES_USER: gb_energy_user
@@ -18,8 +18,17 @@ services:
   collector:
     init: true
     build: .
-    env_file:
-      - .env
+    environment:
+      PGHOST: "${PGHOST:-db}"
+      PGPORT: "${PGPORT:-5432}"
+      PGDATABASE: "${PGDATABASE:-gb_energy_project}"
+      PGUSER: "${PGUSER:-gb_energy_user}"
+      PGPASSWORD: "${PGPASSWORD:?Set PGPASSWORD in .env}"
+      GENERATION_HISTORY_FROM_UTC: "${GENERATION_HISTORY_FROM_UTC:-}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     depends_on:
       db:
         condition: service_healthy

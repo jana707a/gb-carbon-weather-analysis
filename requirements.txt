@@ -1,2 +1,4 @@
+# Direct dependencies. Install requirements.lock for the verified runtime.
 requests>=2.31,<3
-psycopg>=3.3,<4
+psycopg[binary]>=3.3,<4
+pandera[pandas]>=0.25,<1

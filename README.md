@@ -110,18 +110,19 @@ The provided Docker configuration defines:
 - `postgres_data`: a named volume for PostgreSQL data.
 - `schema.sql`: mounted read-only as `/docker-entrypoint-initdb.d/01-schema.sql` for initialization of a new database data directory.
 
-The `.dockerignore` excludes `.env`, virtual environments, Git metadata, caches, IDE files, and `evidence/` from the Docker build context. It does not replace `.gitignore` for preventing secrets from being committed to Git.
+The collector build context uses a default-deny list with only the Dockerfile, dependency lock and two runtime Python files allowed. Compose forwards only the named collector settings. See [S1 reproducibility and security](docs/s1-reproducibility-security.md) for the verified platform, build procedure and role boundaries.
 
 ### Environment variables
 
-Create a local `.env` file based on `.env.example` and replace the placeholder password with a strong local password. Do not commit `.env` to GitHub.
+Create a local `.env` file based on `.env.example` and set a local password for the selected environment. Use separate passwords for the main and test environments. Do not commit `.env` to GitHub.
 
 ```dotenv
 PGHOST=db
 PGPORT=5432
 PGDATABASE=gb_energy_project
 PGUSER=gb_energy_user
-PGPASSWORD=replace_with_a_private_password
+PGPASSWORD=
+TEST_PGPASSWORD=
 GENERATION_HISTORY_FROM_UTC=
 ```
 
