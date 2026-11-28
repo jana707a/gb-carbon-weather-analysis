@@ -15,6 +15,7 @@ from validation_schemas import PayloadValidationError
 
 VERSION = "s3-v1"
 JOB = "hourly_ingestion"
+PREREQUISITES = {"carbon": None, "generation": "carbon", "weather": "generation"}
 SOURCES = {
     "carbon": ("carbon_intensity", "https://api.carbonintensity.org.uk/intensity/{from}/fw48h"),
     "generation": ("carbon_intensity", "https://api.carbonintensity.org.uk/generation/{from}/{to}"),
@@ -86,8 +87,12 @@ class QuarantineUnavailable(RuntimeError):
 
 
 class TaskRun:
-    def __init__(self, config, run_id, dataset, endpoint, requested_start, requested_end):
+    def __init__(self, config, run_id, dataset, endpoint, requested_start, requested_end, cycle_id):
         self.config = config
+        self.cycle_id = cycle_id
+        self.fetch_deadline = None
+        self.fetch_count = 0
+        self.partial = False
         self.run_id = run_id
         self.dataset = dataset
         self.endpoint = endpoint
@@ -98,6 +103,35 @@ class TaskRun:
         self.provenance = []
         self.payload = None
         self.accepted = None
+
+    def fetch_operation(self, now, budget):
+        if self.fetch_deadline is None:
+            self.fetch_deadline = now + budget
+        self.fetch_count += 1
+        return self.fetch_deadline, self.fetch_count
+
+    def start_attempt(self, operation, attempt):
+        provider = "Open-Meteo" if self.dataset == "weather" else "NESO"
+        with psycopg.connect(**self.config) as conn:
+            conn.execute(
+                """
+                INSERT INTO ingestion_meta.fetch_attempts (run_id, operation, attempt, provider)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (self.run_id, operation, attempt, provider),
+            )
+
+    def end_attempt(self, operation, attempt, outcome, status, reason, delay):
+        with psycopg.connect(**self.config) as conn:
+            conn.execute(
+                """
+                UPDATE ingestion_meta.fetch_attempts
+                SET finished_at = clock_timestamp(), outcome = %s,
+                    http_status = %s, reason = %s, delay_seconds = %s
+                WHERE run_id = %s AND operation = %s AND attempt = %s
+                """,
+                (outcome, status, reason, delay, self.run_id, operation, attempt),
+            )
 
     def received(self, payload, at=None):
         self.payload = payload
@@ -159,6 +193,10 @@ class TaskRun:
         if updated_run.rowcount != 1:
             raise RuntimeError("Expected running ingestion status")
 
+        outcome = "partial" if status == "success" and self.partial else status
+        _outcome(conn, self.cycle_id, self.dataset, outcome, self.run_id, reason)
+
+
     def success(self, conn, accepted, inserted, updated):
         self.accepted = accepted
         if self.observed_at is None:
@@ -171,6 +209,28 @@ class TaskRun:
                 self._finish(conn, "failed", 0, 0, error)
         except Exception:
             error.add_note("Failed ingestion status could not be persisted")
+
+
+def _outcome(conn, cycle_id, dataset, status, run_id, reason):
+    conn.execute(
+        """
+        INSERT INTO ingestion_meta.task_outcomes (cycle_id, task_key, run_id, outcome, prerequisite, reason)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        (cycle_id, dataset, run_id, status, PREREQUISITES[dataset], reason),
+    )
+
+
+def record_unrun_tasks(config, cycle_id, datasets, status, reason):
+    if not datasets:
+        return
+    with psycopg.connect(**config) as conn:
+        conn.execute(
+            "INSERT INTO ingestion_meta.pipeline_cycles VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (cycle_id, JOB),
+        )
+        for dataset in datasets:
+            _outcome(conn, cycle_id, dataset, status, None, reason)
 
 
 @contextmanager
@@ -201,7 +261,7 @@ def task_run(config, dataset, cycle_id=None, *, requested_start=None, requested_
              endpoint, requested_start, requested_end),
         )
 
-    run = TaskRun(config, run_id, dataset, endpoint, requested_start, requested_end)
+    run = TaskRun(config, run_id, dataset, endpoint, requested_start, requested_end, cycle_id)
     try:
         yield run
     except PayloadValidationError as error:

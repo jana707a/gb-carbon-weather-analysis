@@ -11,9 +11,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import psycopg
-import requests
-
-from ingestion_metadata import task_run
+from fetch_retry import fetch
+from ingestion_metadata import PREREQUISITES, record_unrun_tasks, task_run
 from validation_schemas import (
     HALF_HOUR,
     PayloadValidationError,
@@ -61,16 +60,15 @@ def fetch_live_carbon(run=None):
         run.requested_start = stamp_time
         run.requested_end = stamp_time + timedelta(hours=48)
 
-    response = requests.get(
+    response = fetch(
         url,
+        run=run,
         headers={
             "Accept": "application/json",
             "User-Agent": "GB-Energy-Student-Project/1.0"
         },
-        timeout=25
     )
 
-    response.raise_for_status()
     payload = _response_payload(response, run)
     collected_at = datetime.now(timezone.utc)
     if run is not None:
@@ -230,16 +228,14 @@ def fetch_live_generation(start, end, run=None, rejections=None):
     url = f"https://api.carbonintensity.org.uk/generation/{start_path}/{end_path}"
     if run is not None:
         run.endpoint = url
-    response = requests.get(
+    response = fetch(
         url,
+        run=run,
         headers={
             "Accept": "application/json",
             "User-Agent": "GB-Energy-Student-Project/1.0",
         },
-        timeout=25,
-        allow_redirects=False,
     )
-    response.raise_for_status()
     if response.status_code != 200:
         raise ValueError(f"Unexpected Generation HTTP status: {response.status_code}")
     payload = _response_payload(response, run)
@@ -268,14 +264,13 @@ def fetch_live_weather(latitude, longitude, run=None):
         "wind_speed_unit": "kmh"
     }
 
-    response = requests.get(
+    response = fetch(
         url,
+        run=run,
         params=params,
         headers={"Accept": "application/json"},
-        timeout=30
     )
 
-    response.raise_for_status()
     return _response_payload(response, run)
 
 
@@ -512,12 +507,15 @@ def run_live_generation_ingestion(cutover=None, *, cycle_id=None):
     start, end = _generation_window(datetime.now(timezone.utc), cutover)
     if start >= end:
         print("Generation response coverage: NOT_DUE (cutover has no closed hours)", flush=True)
+        record_unrun_tasks(DB_CONFIG, cycle_id if cycle_id is not None else uuid4(),
+                           ("generation",), "not_due", "cutover_has_no_closed_hours")
         return
 
     with task_run(DB_CONFIG, "generation", cycle_id, requested_start=start, requested_end=end) as run:
         rejections = []
         periods, coverage = fetch_live_generation(start, end, run, rejections)
         run.coverage = coverage
+        run.partial = coverage["coverage"] == "PARTIAL"
         run.quarantine(rejections)
         print("Generation response coverage: " + json.dumps(coverage), flush=True)
         if not periods:
@@ -711,9 +709,26 @@ def run_live_pipeline():
     _generation_cutover(cutover)
     test_connection()
     cycle_id = uuid4()
-    run_live_carbon_ingestion(cycle_id=cycle_id)
-    run_live_generation_ingestion(cutover, cycle_id=cycle_id)
-    run_live_weather_ingestion(cycle_id=cycle_id)
+    tasks = {
+        "carbon": run_live_carbon_ingestion,
+        "generation": lambda **kwargs: run_live_generation_ingestion(cutover, **kwargs),
+        "weather": run_live_weather_ingestion,
+    }
+    completed = set()
+    for dataset, action in tasks.items():
+        prerequisite = PREREQUISITES[dataset]
+        if prerequisite is not None and prerequisite not in completed:
+            raise RuntimeError("Pipeline dependency order is invalid")
+        try:
+            action(cycle_id=cycle_id)
+        except Exception as error:
+            downstream = tuple(name for name in tasks if name not in completed and name != dataset)
+            try:
+                record_unrun_tasks(DB_CONFIG, cycle_id, downstream, "skipped", f"upstream_{dataset}_failed")
+            except Exception:
+                error.add_note("Downstream skips could not be recorded")
+            raise
+        completed.add(dataset)
 
 
 if __name__ == "__main__":
