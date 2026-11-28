@@ -1,0 +1,29 @@
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: gb_energy_project
+      POSTGRES_USER: gb_energy_user
+      POSTGRES_PASSWORD: ${PGPASSWORD:?Set PGPASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gb_energy_user -d gb_energy_project"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  collector:
+    init: true
+    build: .
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

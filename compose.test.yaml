@@ -1,0 +1,31 @@
+
+services:
+  db-test:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: gb_energy_test
+      POSTGRES_USER: gb_energy_test_user
+      POSTGRES_PASSWORD: "${TEST_PGPASSWORD:?Set TEST_PGPASSWORD in .env}"
+    volumes:
+      - test_postgres_data:/var/lib/postgresql
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gb_energy_test_user -d gb_energy_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  collector-test:
+    build: .
+    environment:
+      PGHOST: db-test
+      PGPORT: "5432"
+      PGDATABASE: gb_energy_test
+      PGUSER: gb_energy_test_user
+      PGPASSWORD: ${TEST_PGPASSWORD:?Set TEST_PGPASSWORD in .env}
+    depends_on:
+      db-test:
+        condition: service_healthy
+    command: ["python", "-c", "import time; time.sleep(86400)"]
+
+volumes:
+  test_postgres_data:
