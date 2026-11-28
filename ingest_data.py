@@ -8,10 +8,12 @@ import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from uuid import uuid4
 
 import psycopg
 import requests
 
+from ingestion_metadata import task_run
 from validation_schemas import (
     HALF_HOUR,
     PayloadValidationError,
@@ -31,7 +33,17 @@ DB_CONFIG = {
     "password": os.getenv("PGPASSWORD") or None,
 }
 
-def fetch_live_carbon():
+def _response_payload(response, run):
+    try:
+        return response.json(parse_float=Decimal)
+    except ValueError as exc:
+        if run is not None:
+            run.received(None)
+            run.provenance.append({"input": "unparseable JSON; response body omitted"})
+        raise PayloadValidationError("Invalid provider JSON") from exc
+
+
+def fetch_live_carbon(run=None):
     """Fetch carbon forecasts and their collection time."""
     now = datetime.now(timezone.utc)
     stamp_time = now.replace(
@@ -44,6 +56,11 @@ def fetch_live_carbon():
         f"intensity/{stamp}/fw48h"
     )
 
+    if run is not None:
+        run.endpoint = url
+        run.requested_start = stamp_time
+        run.requested_end = stamp_time + timedelta(hours=48)
+
     response = requests.get(
         url,
         headers={
@@ -54,13 +71,13 @@ def fetch_live_carbon():
     )
 
     response.raise_for_status()
-    payload = required_fields(response.json(parse_float=Decimal), ("data",), "Carbon")
-    records = payload["data"]
-
-    if not isinstance(records, list) or not records:
-        raise ValueError("No carbon intensity records returned")
-
+    payload = _response_payload(response, run)
     collected_at = datetime.now(timezone.utc)
+    if run is not None:
+        run.received(payload, collected_at)
+    records = required_fields(payload, ("data",), "Carbon")["data"]
+    if not isinstance(records, list) or not records:
+        raise PayloadValidationError("Carbon: expected a nonempty data array")
     return records, collected_at
 
 GENERATION_FUELS = {
@@ -121,11 +138,12 @@ def _generation_fuels(rows):
     return [{"fuel": fuel, "perc": value} for fuel, value in accepted.items()]
 
 
-def _select_generation_periods(payload, start, end):
+def _select_generation_periods(payload, start, end, rejections=None):
     if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
         raise ValueError("Historical Generation response must contain a data array")
     slots = {start + i * HALF_HOUR: [] for i in range((end - start) // HALF_HOUR)}
     invalid, overlaps = set(), set()
+    rejected_inputs = {}
     ignored = 0
     for row in payload["data"]:
         if not isinstance(row, dict):
@@ -136,19 +154,25 @@ def _select_generation_periods(payload, start, end):
             if slot is None:
                 raise ValueError("Unattributable invalid Generation interval")
             invalid.add(slot)
+            rejected_inputs.setdefault(slot, []).append(row)
         elif b <= start or a >= end:
             ignored += 1
         elif a in slots and b == a + HALF_HOUR:
             slots[a].append(row)
         else:
-            overlaps.update(s for s in slots if a < s + HALF_HOUR and b > s)
+            affected = [slot for slot in slots if a < slot + HALF_HOUR and b > slot]
+            overlaps.update(affected)
+            for slot in affected:
+                rejected_inputs.setdefault(slot, []).append(row)
 
     selected, missing, duplicates = [], [], []
     for a, rows in slots.items():
+        reason = None
         if len(rows) > 1:
             duplicates.append(a)
+            reason = "duplicate period"
         elif a in invalid or a in overlaps:
-            continue
+            reason = "invalid or overlapping interval"
         elif not rows:
             missing.append(a)
         else:
@@ -156,8 +180,14 @@ def _select_generation_periods(payload, start, end):
                 fuels = _generation_fuels(rows[0].get("generationmix"))
             except ValueError:
                 invalid.add(a)
-                continue
-            selected.append({"from": a, "to": a + HALF_HOUR, "generationmix": fuels})
+                reason = "invalid fuel mix"
+            else:
+                selected.append({"from": a, "to": a + HALF_HOUR, "generationmix": fuels})
+        if reason is not None and rejections is not None:
+            rejections.append(("slot", reason, {
+                "from": a.isoformat(), "to": (a + HALF_HOUR).isoformat(),
+                "data": rows + rejected_inputs.get(a, []),
+            }))
 
     warning_band = Decimal("1.00")
     percentage_warnings = []
@@ -194,10 +224,12 @@ def _select_generation_periods(payload, start, end):
     return selected, coverage
 
 
-def fetch_live_generation(start, end):
+def fetch_live_generation(start, end, run=None, rejections=None):
     start_path = start.strftime("%Y-%m-%dT%H:%MZ")
     end_path = end.strftime("%Y-%m-%dT%H:%MZ")
     url = f"https://api.carbonintensity.org.uk/generation/{start_path}/{end_path}"
+    if run is not None:
+        run.endpoint = url
     response = requests.get(
         url,
         headers={
@@ -210,9 +242,15 @@ def fetch_live_generation(start, end):
     response.raise_for_status()
     if response.status_code != 200:
         raise ValueError(f"Unexpected Generation HTTP status: {response.status_code}")
-    return _select_generation_periods(response.json(parse_float=Decimal), start, end)
+    payload = _response_payload(response, run)
+    if run is not None:
+        run.received(payload)
+    try:
+        return _select_generation_periods(payload, start, end, rejections)
+    except ValueError as exc:
+        raise PayloadValidationError("Generation: response could not be assigned to slots") from exc
 
-def fetch_live_weather(latitude, longitude):
+def fetch_live_weather(latitude, longitude, run=None):
     """Fetch 48 hours of weather data from Open-Meteo."""
 
     url = "https://api.open-meteo.com/v1/forecast"
@@ -238,9 +276,7 @@ def fetch_live_weather(latitude, longitude):
     )
 
     response.raise_for_status()
-    payload = response.json()
-
-    return payload
+    return _response_payload(response, run)
 
 
 # Location of saved API responses
@@ -320,16 +356,24 @@ def _write_carbon_snapshot(conn, intensity_id, collected_at, forecast):
             raise PayloadValidationError("Carbon: conflicting forecast for existing snapshot")
 
 
-def ingest_carbon(records=None, collected_at=None, *, run_id=None):
+def ingest_carbon(records=None, collected_at=None, *, run=None):
     """Commit one validated Carbon batch and its snapshots in the same transaction."""
     if records is None:
         records = load_json("carbon_48h.json")["data"]
-    if collected_at is None and run_id is None:
+    if collected_at is None and run is None:
         collected_at = datetime.now(timezone.utc)
     if not isinstance(collected_at, datetime) or collected_at.utcoffset() is None:
         raise PayloadValidationError("Carbon: collection time must be timezone-aware")
     collected_at = collected_at.astimezone(timezone.utc)
     rows = carbon_batch(records)
+
+    if run is not None:
+        run.accepted = len(rows)
+        run.coverage = {
+            "from": min(row[0] for row in rows).isoformat(),
+            "to": max(row[1] for row in rows).isoformat(),
+            "validated_intervals": len(rows),
+        }
 
     inserted_rows = updated_rows = 0
     with psycopg.connect(**DB_CONFIG) as conn:
@@ -351,8 +395,8 @@ def ingest_carbon(records=None, collected_at=None, *, run_id=None):
         for intensity_id, forecast in snapshots:
             _write_carbon_snapshot(conn, intensity_id, collected_at, forecast)
 
-        if run_id is not None:
-            _finish_ingestion_run(conn, run_id, "success", inserted_rows, updated_rows, None)
+        if run is not None:
+            run.success(conn, len(rows), inserted_rows, updated_rows)
 
     print("Carbon records processed:", len(rows))
     print("Inserted rows:", inserted_rows)
@@ -360,102 +404,20 @@ def ingest_carbon(records=None, collected_at=None, *, run_id=None):
     return inserted_rows, updated_rows
 
 
+def run_live_carbon_ingestion(fetch_function=None, *, cycle_id=None):
+    """Fetch, validate and commit the Carbon task."""
+    with task_run(DB_CONFIG, "carbon", cycle_id) as run:
+        if fetch_function is None:
+            records, collected_at = fetch_live_carbon(run)
+        else:
+            records, collected_at = fetch_function()
+            run.received(records, collected_at)
+        ingest_carbon(records, collected_at, run=run)
+
+    print("Carbon ingestion run completed:", run.run_id)
 
 
-
-def start_ingestion_run(source_name):
-    """Create a running ingestion log entry."""
-    with psycopg.connect(**DB_CONFIG) as conn:
-        result = conn.execute(
-            """
-            INSERT INTO ingestion_runs (
-                source_id,
-                status
-            )
-            SELECT source_id, 'running'
-            FROM data_sources
-            WHERE source_name = %s
-            RETURNING run_id
-            """,
-            (source_name,)
-        ).fetchone()
-
-        if result is None:
-            raise ValueError(
-                f"Data source not found: {source_name}"
-            )
-
-        return result[0]
-
-def finish_ingestion_run(
-    run_id,
-    status,
-    inserted_rows=0,
-    updated_rows=0,
-    error_message=None
-):
-    """Finish an ingestion run and record its result."""
-    if status not in ("success", "failed"):
-        raise ValueError("Invalid final ingestion status")
-
-    if inserted_rows < 0 or updated_rows < 0:
-        raise ValueError("Row counts cannot be negative")
-
-    with psycopg.connect(**DB_CONFIG) as conn:
-        _finish_ingestion_run(conn, run_id, status, inserted_rows, updated_rows, error_message)
-
-
-def _finish_ingestion_run(conn, run_id, status, inserted_rows, updated_rows, error_message):
-    result = conn.execute(
-        """
-        UPDATE ingestion_runs
-        SET
-            finished_at = NOW(),
-            status = %s,
-            inserted_rows = %s,
-            updated_rows = %s,
-            error_message = %s
-        WHERE run_id = %s
-          AND status = 'running'
-        RETURNING run_id
-        """,
-        (
-            status,
-            inserted_rows,
-            updated_rows,
-            error_message,
-            run_id
-        )
-    ).fetchone()
-
-    if result is None:
-        raise ValueError(
-            f"No running ingestion found for run_id={run_id}"
-        )
-
-
-
-
-def run_live_carbon_ingestion(fetch_function=None):
-    """Fetch, store, and log one live Carbon ingestion run."""
-    run_id = start_ingestion_run("carbon_intensity")
-    if fetch_function is None:
-        fetch_function = fetch_live_carbon
-
-    try:
-        records, collected_at = fetch_function()
-        ingest_carbon(records, collected_at, run_id=run_id)
-    except Exception as exc:
-        try:
-            finish_ingestion_run(run_id, "failed", error_message=str(exc))
-        except Exception:
-            exc.add_note("Could not record Carbon failure in ingestion_runs")
-        raise
-
-    print("Carbon ingestion run completed:", run_id)
-
-
-def ingest_generation(data=None):
+def ingest_generation(data=None, *, run=None):
     """Insert or update electricity generation mix records."""
     if data is None:
         data = load_json("generation_current.json")["data"]
@@ -474,6 +436,8 @@ def ingest_generation(data=None):
         fuels = _generation_fuels(period["generationmix"])
         rows.extend((*bounds, item["fuel"], item["perc"]) for item in fuels)
     rows = generation_batch(rows)
+    if run is not None:
+        run.accepted = len(rows)
 
     with psycopg.connect(**DB_CONFIG) as conn:
         source_row = conn.execute(
@@ -491,7 +455,7 @@ def ingest_generation(data=None):
         ).fetchall()
         fuel_ids = {code: fuel_id for code, fuel_id in fuel_rows}
 
-        
+
         count = 0
         inserted_rows = 0
         updated_rows = 0
@@ -500,25 +464,8 @@ def ingest_generation(data=None):
             if fuel not in fuel_ids:
                 raise ValueError(f"Unknown fuel type: {fuel}")
 
-            existing_row = conn.execute(
-                """
-                SELECT 1
-                FROM generation_mix
-                WHERE source_id = %s
-                  AND fuel_id = %s
-                  AND period_start = %s
-                  AND period_end = %s
-                """,
-                (
-                    source_id,
-                    fuel_ids[fuel],
-                    period_start,
-                    period_end
-                )
-            ).fetchone()
-
             result = conn.execute(
-             
+
                   """
                 INSERT INTO generation_mix (
                     source_id, fuel_id, period_start,
@@ -533,6 +480,7 @@ def ingest_generation(data=None):
                     last_collected_at = NOW()
                 WHERE generation_mix.percentage
                     IS DISTINCT FROM EXCLUDED.percentage
+                RETURNING OLD.generation_id IS NULL AS inserted
 
                 """,
                 (
@@ -543,23 +491,22 @@ def ingest_generation(data=None):
                     percentage
                 )
             )
-
-            if result.rowcount == 1:
-                if existing_row is None:
-                    inserted_rows += 1
-                else:
-                    updated_rows += 1
-
+            change = result.fetchone()
+            if change is not None:
+                inserted_rows += change[0]
+                updated_rows += not change[0]
             count += 1
 
+        if run is not None:
+            run.success(conn, len(rows), inserted_rows, updated_rows)
 
     print("Generation records processed:", count)
     print("Generation inserted:", inserted_rows)
     print("Generation updated:", updated_rows)
     return inserted_rows, updated_rows
 
-def run_live_generation_ingestion(cutover=None):
-    """Fetch, store, and log one live generation ingestion run."""
+def run_live_generation_ingestion(cutover=None, *, cycle_id=None):
+    """Fetch, quarantine rejected slots and persist the eligible Generation slots."""
     if cutover is None:
         cutover = os.getenv("GENERATION_HISTORY_FROM_UTC")
     start, end = _generation_window(datetime.now(timezone.utc), cutover)
@@ -567,33 +514,42 @@ def run_live_generation_ingestion(cutover=None):
         print("Generation response coverage: NOT_DUE (cutover has no closed hours)", flush=True)
         return
 
-    run_id = start_ingestion_run("carbon_intensity")
-    try:
-        periods, coverage = fetch_live_generation(start, end)
+    with task_run(DB_CONFIG, "generation", cycle_id, requested_start=start, requested_end=end) as run:
+        rejections = []
+        periods, coverage = fetch_live_generation(start, end, run, rejections)
+        run.coverage = coverage
+        run.quarantine(rejections)
         print("Generation response coverage: " + json.dumps(coverage), flush=True)
         if not periods:
+            run.accepted = 0
             raise ValueError("No valid Generation periods in requested window")
-        inserted, updated = ingest_generation(periods)
+        ingest_generation(periods, run=run)
 
-        finish_ingestion_run(
-            run_id,
-            "success",
-            inserted_rows=inserted,
-            updated_rows=updated
-        )
-
-        print("Generation ingestion run completed:", run_id)
-
-    except Exception as exc:
-        finish_ingestion_run(
-            run_id,
-            "failed",
-            error_message=str(exc)
-        )
-        raise
+    print("Generation ingestion run completed:", run.run_id)
 
 
-def ingest_weather(weather_data=None):
+def _weather_site(city, latitude, longitude, payload, run):
+    response = payload if isinstance(payload, dict) else {}
+    grid = {}
+    for key, bound in (("latitude", 90), ("longitude", 180)):
+        value = response.get(key)
+        if type(value) in (int, float, Decimal) and (type(value) is not Decimal or value.is_finite()) and -bound <= value <= bound:
+            grid[key] = float(value)
+    provenance = {
+        "city": city,
+        "requested": {"latitude": float(latitude), "longitude": float(longitude)},
+        "returned_grid": grid or None,
+        "forecast_hours": 48,
+        "collected_at": run.observed_at.isoformat(),
+    }
+    model = response.get("model")
+    if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,59}", model):
+        provenance["provider_model"] = model
+    run.provenance.append(provenance)
+    return provenance
+
+
+def ingest_weather(weather_data=None, *, run=None):
     """Insert or update hourly weather records for three cities."""
     cities = ["London", "Manchester", "Edinburgh"]
 
@@ -632,25 +588,27 @@ def ingest_weather(weather_data=None):
                 raise ValueError(f"Location not found: {city}")
 
             location_id, latitude, longitude = location_row
+            if run is not None:
+                run.payload = None
             payload = (
-                fetch_live_weather(latitude, longitude) if weather_data is None else weather_data[city]
+                fetch_live_weather(latitude, longitude, run) if weather_data is None else weather_data[city]
             )
+            if run is not None:
+                run.received(payload)
+                site = _weather_site(city, latitude, longitude, payload, run)
             rows = weather_batch(payload, expected_hours=48 if weather_data is None else None)
+            if run is not None:
+                site["returned_first_valid_at"] = min(row[0] for row in rows).isoformat()
+                site["returned_last_valid_at"] = max(row[0] for row in rows).isoformat()
+                site["validated_hours"] = len(rows)
             batches.append((city, location_id, rows))
+
+        if run is not None:
+            run.accepted = sum(len(rows) for _, _, rows in batches)
+            run.coverage = {"cities": len(batches), "validated_forecasts": run.accepted}
 
         for city, location_id, rows in batches:
             for valid_at, speed_80m, direction_80m, speed_180m, direction_180m, sunshine in rows:
-                existing_row = conn.execute(
-                    """
-                    SELECT 1
-                    FROM weather_hourly
-                    WHERE source_id = %s
-                      AND location_id = %s
-                      AND valid_at = %s
-                    """,
-                    (source_id, location_id, valid_at)
-                ).fetchone()
-
                 result = conn.execute(
                     """
                     INSERT INTO weather_hourly (
@@ -661,7 +619,7 @@ def ingest_weather(weather_data=None):
                     )
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (source_id, location_id, valid_at)
-                   
+
                     DO UPDATE SET
                         wind_speed_80m = COALESCE(
                             EXCLUDED.wind_speed_80m,
@@ -710,7 +668,7 @@ def ingest_weather(weather_data=None):
                             EXCLUDED.sunshine_duration_seconds,
                             weather_hourly.sunshine_duration_seconds
                         )
-
+                    RETURNING OLD.weather_id IS NULL AS inserted
                     """,
                     (
                         source_id,
@@ -724,15 +682,16 @@ def ingest_weather(weather_data=None):
                     )
                 )
 
-                if result.rowcount == 1:
-                    if existing_row is None:
-                        inserted_rows += 1
-                    else:
-                        updated_rows += 1
-
+                change = result.fetchone()
+                if change is not None:
+                    inserted_rows += change[0]
+                    updated_rows += not change[0]
 
             print(f"{city} weather records processed:", len(rows))
             total += len(rows)
+
+        if run is not None:
+            run.success(conn, total, inserted_rows, updated_rows)
 
     print("Total weather records processed:", total)
     print("Weather inserted:", inserted_rows)
@@ -740,29 +699,10 @@ def ingest_weather(weather_data=None):
     return inserted_rows, updated_rows
 
 
-def run_live_weather_ingestion():
-    """Fetch, store, and log one live weather ingestion run."""
-    run_id = start_ingestion_run("open_meteo")
-
-    try:
-        inserted, updated = ingest_weather()
-
-        finish_ingestion_run(
-            run_id,
-            "success",
-            inserted_rows=inserted,
-            updated_rows=updated
-        )
-
-        print("Weather ingestion run completed:", run_id)
-
-    except Exception as exc:
-        finish_ingestion_run(
-            run_id,
-            "failed",
-            error_message=str(exc)
-        )
-        raise
+def run_live_weather_ingestion(*, cycle_id=None):
+    with task_run(DB_CONFIG, "weather", cycle_id) as run:
+        ingest_weather(run=run)
+    print("Weather ingestion run completed:", run.run_id)
 
 
 def run_live_pipeline():
@@ -770,11 +710,11 @@ def run_live_pipeline():
     cutover = os.getenv("GENERATION_HISTORY_FROM_UTC")
     _generation_cutover(cutover)
     test_connection()
-    run_live_carbon_ingestion()
-    run_live_generation_ingestion(cutover)
-    run_live_weather_ingestion()
+    cycle_id = uuid4()
+    run_live_carbon_ingestion(cycle_id=cycle_id)
+    run_live_generation_ingestion(cutover, cycle_id=cycle_id)
+    run_live_weather_ingestion(cycle_id=cycle_id)
 
 
 if __name__ == "__main__":
     run_live_pipeline()
-

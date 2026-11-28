@@ -81,3 +81,50 @@ erDiagram
         text error_message
     }
 ```
+
+## S3 runtime metadata extension
+
+```mermaid
+erDiagram
+    ingestion_runs ||--o| task_runs : "run_id (S3 only)"
+    pipeline_cycles ||--o{ task_runs : "cycle_id"
+    mapping_versions ||--o{ task_runs : "dataset + mapping_version"
+    task_runs ||--o{ quarantine : "run_id"
+    pipeline_cycles {
+        uuid cycle_id PK
+        text job_key
+    }
+    mapping_versions {
+        text dataset PK
+        text version PK
+        jsonb fields
+    }
+    task_runs {
+        bigint run_id PK,FK
+        uuid cycle_id FK
+        text task_key
+        text dataset FK
+        text mapping_version FK
+        text validation_version
+        text endpoint
+        timestamptz requested_start
+        timestamptz requested_end
+        timestamptz observed_at
+        jsonb returned_coverage
+        jsonb provenance
+        integer accepted_count
+        integer unchanged_rows
+        boolean quarantine_failed
+    }
+    quarantine {
+        bigint rejection_id PK
+        bigint run_id FK
+        timestamptz rejected_at
+        text scope
+        text reason
+        jsonb payload
+        boolean truncated
+    }
+```
+
+S3 objects live in `ingestion_meta`. Each cycle/task pair is unique. The task mapping is a composite FK and old ingestion runs have no fabricated task record. Request times, observation, coverage, provenance and fact counts can be unknown. Quarantine payloads are capped at 8,192 bytes. `run_lineage` and `dataset_freshness` are views derived from the linked rows, with freshness restricted to successful executions.

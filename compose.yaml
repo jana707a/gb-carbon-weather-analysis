@@ -9,6 +9,8 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql
       - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./migrations/001_ingestion_metadata.sql:/docker-entrypoint-initdb.d/02-ingestion-metadata.sql:ro
+      - ./migrations/002_ingestion_grants.sql:/docker-entrypoint-initdb.d/03-ingestion-grants.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gb_energy_user -d gb_energy_project"]
       interval: 5s
@@ -22,8 +24,8 @@ services:
       PGHOST: "${PGHOST:-db}"
       PGPORT: "${PGPORT:-5432}"
       PGDATABASE: "${PGDATABASE:-gb_energy_project}"
-      PGUSER: "${PGUSER:-gb_energy_user}"
-      PGPASSWORD: "${PGPASSWORD:?Set PGPASSWORD in .env}"
+      PGUSER: "${PGUSER:-gb_energy_collector}"
+      PGPASSWORD: "${COLLECTOR_PGPASSWORD:-}"
       GENERATION_HISTORY_FROM_UTC: "${GENERATION_HISTORY_FROM_UTC:-}"
     security_opt:
       - no-new-privileges:true

@@ -5,3 +5,4 @@
 !ingest_data.py
 !run_hourly.py
 !validation_schemas.py
+!ingestion_metadata.py

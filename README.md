@@ -114,17 +114,7 @@ The collector build context uses a default-deny list with only the Dockerfile, d
 
 ### Environment variables
 
-Create a local `.env` file based on `.env.example` and set a local password for the selected environment. Use separate passwords for the main and test environments. Do not commit `.env` to GitHub.
-
-```dotenv
-PGHOST=db
-PGPORT=5432
-PGDATABASE=gb_energy_project
-PGUSER=gb_energy_user
-PGPASSWORD=
-TEST_PGPASSWORD=
-GENERATION_HISTORY_FROM_UTC=
-```
+Use a private local copy of `.env.example`. The database service uses the bootstrap password for its environment. The collector receives a separate password and a dedicated login with membership in `gb_collector`. Run initialization, provision approved logins separately, and verify grants before starting a collector. See [S3 migration and runtime evidence](docs/s3-ingestion-metadata.md) for fresh initialization, migration prerequisites and role setup.
 
 Set `GENERATION_HISTORY_FROM_UTC` in the private `.env` for the main Collector before activation. Use an explicit UTC timestamp on an hour boundary in the form `YYYY-MM-DDTHH:00:00Z`. An empty, missing, or invalid value stops the pipeline before a database connection or API call.
 
