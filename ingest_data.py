@@ -12,6 +12,16 @@ from pathlib import Path
 import psycopg
 import requests
 
+from validation_schemas import (
+    HALF_HOUR,
+    PayloadValidationError,
+    carbon_batch,
+    generation_batch,
+    required_fields,
+    utc_instant,
+    weather_batch,
+)
+
 # Database connection
 DB_CONFIG = {
     "dbname": os.getenv("PGDATABASE", "gb_energy_project"),
@@ -44,7 +54,7 @@ def fetch_live_carbon():
     )
 
     response.raise_for_status()
-    payload = response.json()
+    payload = required_fields(response.json(parse_float=Decimal), ("data",), "Carbon")
     records = payload["data"]
 
     if not isinstance(records, list) or not records:
@@ -53,7 +63,6 @@ def fetch_live_carbon():
     collected_at = datetime.now(timezone.utc)
     return records, collected_at
 
-HALF_HOUR = timedelta(minutes=30)
 GENERATION_FUELS = {
     "biomass", "coal", "imports", "gas", "nuclear",
     "other", "hydro", "solar", "wind",
@@ -231,41 +240,6 @@ def fetch_live_weather(latitude, longitude):
     response.raise_for_status()
     payload = response.json()
 
-    if not isinstance(payload, dict):
-        raise ValueError("Invalid weather API response")
-
-    if payload.get("utc_offset_seconds") != 0:
-        raise ValueError("Expected UTC weather timestamps")
-
-    hourly = payload.get("hourly")
-
-    if not isinstance(hourly, dict):
-        raise ValueError("Missing weather hourly data")
-
-    times = hourly.get("time")
-
-    if not isinstance(times, list) or len(times) != 48:
-        raise ValueError("Expected 48 hourly timestamps")
-
-    fields = [
-        "wind_speed_80m",
-        "wind_direction_80m",
-        "wind_speed_180m",
-        "wind_direction_180m",
-        "sunshine_duration"
-    ]
-
-    for field in fields:
-        values = hourly.get(field)
-
-        if not isinstance(values, list):
-            raise ValueError(f"Missing weather field: {field}")
-
-        if len(values) != len(times):
-            raise ValueError(
-                f"Weather data length mismatch: {field}"
-            )
-
     return payload
 
 
@@ -278,7 +252,7 @@ def load_json(filename):
     file_path = SAMPLES_DIR / filename
 
     with file_path.open("r", encoding="utf-8") as file:
-        return json.load(file)
+        return json.load(file, parse_float=Decimal)
 
 
 def test_connection():
@@ -288,177 +262,106 @@ def test_connection():
         print("Database:", conn.info.dbname)
 
 
-def ingest_carbon(records=None):
-    """Insert or update carbon intensity records."""
+def _upsert_carbon(conn, source_id, row):
+    start, end, forecast, actual, intensity_index = row
+    result = conn.execute(
+        """
+        INSERT INTO carbon_intensity (
+            source_id, period_start, period_end, forecast_value, actual_value, intensity_index
+        )
+        VALUES (%s, %s, %s, %s, %s, %s)
+        ON CONFLICT (source_id, period_start, period_end)
+        DO UPDATE SET
+            forecast_value = EXCLUDED.forecast_value,
+            actual_value = COALESCE(EXCLUDED.actual_value, carbon_intensity.actual_value),
+            intensity_index = COALESCE(EXCLUDED.intensity_index, carbon_intensity.intensity_index),
+            last_collected_at = NOW()
+        WHERE carbon_intensity.forecast_value IS DISTINCT FROM EXCLUDED.forecast_value
+           OR (EXCLUDED.actual_value IS NOT NULL
+               AND carbon_intensity.actual_value IS DISTINCT FROM EXCLUDED.actual_value)
+           OR (EXCLUDED.intensity_index IS NOT NULL
+               AND carbon_intensity.intensity_index IS DISTINCT FROM EXCLUDED.intensity_index)
+        RETURNING intensity_id, OLD.intensity_id IS NULL AS inserted
+        """,
+        (source_id, start, end, forecast, actual, intensity_index),
+    ).fetchone()
+    if result is not None:
+        return result
+    intensity_id, = conn.execute(
+        """
+        SELECT intensity_id FROM carbon_intensity
+        WHERE source_id = %s AND period_start = %s AND period_end = %s
+        """,
+        (source_id, start, end),
+    ).fetchone()
+    return intensity_id, None
+
+
+def _write_carbon_snapshot(conn, intensity_id, collected_at, forecast):
+    saved = conn.execute(
+        """
+        INSERT INTO carbon_forecast_snapshots (intensity_id, collected_at, forecast_value)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (intensity_id, collected_at) DO NOTHING
+        RETURNING snapshot_id
+        """,
+        (intensity_id, collected_at, forecast),
+    ).fetchone()
+    if saved is None:
+        same_forecast, = conn.execute(
+            """
+            SELECT forecast_value = %s::numeric(9,2)
+            FROM carbon_forecast_snapshots
+            WHERE intensity_id = %s AND collected_at = %s
+            """,
+            (forecast, intensity_id, collected_at),
+        ).fetchone()
+        if not same_forecast:
+            raise PayloadValidationError("Carbon: conflicting forecast for existing snapshot")
+
+
+def ingest_carbon(records=None, collected_at=None, *, run_id=None):
+    """Commit one validated Carbon batch and its snapshots in the same transaction."""
     if records is None:
         records = load_json("carbon_48h.json")["data"]
+    if collected_at is None and run_id is None:
+        collected_at = datetime.now(timezone.utc)
+    if not isinstance(collected_at, datetime) or collected_at.utcoffset() is None:
+        raise PayloadValidationError("Carbon: collection time must be timezone-aware")
+    collected_at = collected_at.astimezone(timezone.utc)
+    rows = carbon_batch(records)
 
+    inserted_rows = updated_rows = 0
     with psycopg.connect(**DB_CONFIG) as conn:
-        source_row = conn.execute(
+        source = conn.execute(
             "SELECT source_id FROM data_sources WHERE source_name = %s",
-            ("carbon_intensity",)
+            ("carbon_intensity",),
         ).fetchone()
-
-        if source_row is None:
+        if source is None:
             raise ValueError("Carbon intensity data source not found")
 
-        source_id = source_row[0]
+        # Lock conflicting business keys in a consistent order across writers.
+        snapshots = []
+        for row in sorted(rows, key=lambda row: row[:2]):
+            intensity_id, inserted = _upsert_carbon(conn, source[0], row)
+            inserted_rows += inserted is True
+            updated_rows += inserted is False
+            if row[2] is not None:
+                snapshots.append((intensity_id, row[2]))
+        for intensity_id, forecast in snapshots:
+            _write_carbon_snapshot(conn, intensity_id, collected_at, forecast)
 
-        inserted_rows = 0
-        updated_rows = 0
+        if run_id is not None:
+            _finish_ingestion_run(conn, run_id, "success", inserted_rows, updated_rows, None)
 
-        
-        for record in records:
-            intensity = record["intensity"]
-
-            existing_row = conn.execute(
-                """
-                SELECT 1
-                FROM carbon_intensity
-                WHERE source_id = %s
-                  AND period_start = %s
-                  AND period_end = %s
-                """,
-                (
-                    source_id,
-                    record["from"],
-                    record["to"]
-                )
-            ).fetchone()
-
-            result = conn.execute(
-
-                """
-                INSERT INTO carbon_intensity (
-                    source_id, period_start, period_end,
-                    forecast_value, actual_value, intensity_index
-                )
-                VALUES (%s, %s, %s, %s, %s, %s)
-                ON CONFLICT (source_id, period_start, period_end)
-                DO UPDATE SET
-                    forecast_value = EXCLUDED.forecast_value,
-                    actual_value = COALESCE(
-                        EXCLUDED.actual_value,
-                        carbon_intensity.actual_value
-                    ),
-                    intensity_index = COALESCE(
-                        EXCLUDED.intensity_index,
-                        carbon_intensity.intensity_index
-                    
-                    ),
-                    last_collected_at = NOW()
-                WHERE
-                    carbon_intensity.forecast_value
-                        IS DISTINCT FROM EXCLUDED.forecast_value
-                    OR carbon_intensity.actual_value
-                        IS DISTINCT FROM COALESCE(
-                            EXCLUDED.actual_value,
-                            carbon_intensity.actual_value
-                        )
-                    OR carbon_intensity.intensity_index
-                        IS DISTINCT FROM COALESCE(
-                            EXCLUDED.intensity_index,
-                            carbon_intensity.intensity_index
-                        )
-                        
-                """,
-                (
-                    source_id,
-                    record["from"],
-                    record["to"],
-                    intensity.get("forecast"),
-                    intensity.get("actual"),
-                    intensity.get("index")
-                )
-            )
-
-            if result.rowcount == 1:
-                if existing_row is None:
-                    inserted_rows += 1
-                else:
-                    updated_rows += 1
-
-
-    print("Carbon records processed:", len(records))
+    print("Carbon records processed:", len(rows))
     print("Inserted rows:", inserted_rows)
     print("Updated rows:", updated_rows)
     return inserted_rows, updated_rows
 
 
 
-def save_carbon_snapshots(records, collected_at):
-    """Save historical carbon forecast snapshots."""
-    if collected_at.tzinfo is None:
-        raise ValueError("collected_at must include timezone")
 
-    with psycopg.connect(**DB_CONFIG) as conn:
-        source_row = conn.execute(
-            """
-            SELECT source_id
-            FROM data_sources
-            WHERE source_name = %s
-            """,
-            ("carbon_intensity",)
-        ).fetchone()
-
-        if source_row is None:
-            raise ValueError("Carbon intensity source not found")
-
-        source_id = source_row[0]
-        saved_count = 0
-
-        for record in records:
-            forecast = record["intensity"].get("forecast")
-
-            if forecast is None:
-                continue
-
-            intensity_row = conn.execute(
-                """
-                SELECT intensity_id
-                FROM carbon_intensity
-                WHERE source_id = %s
-                  AND period_start = %s
-                  AND period_end = %s
-                """,
-                (
-                    source_id,
-                    record["from"],
-                    record["to"]
-                )
-            ).fetchone()
-
-            if intensity_row is None:
-                raise ValueError(
-                    "Carbon intensity record not found for "
-                    f"{record['from']} to {record['to']}"
-                )
-
-            intensity_id = intensity_row[0]
-
-            result = conn.execute(
-                """
-                INSERT INTO carbon_forecast_snapshots (
-                    intensity_id,
-                    collected_at,
-                    forecast_value
-                )
-                VALUES (%s, %s, %s)
-                ON CONFLICT (intensity_id, collected_at)
-                DO NOTHING
-                RETURNING snapshot_id
-                """,
-                (
-                    intensity_id,
-                    collected_at,
-                    forecast
-                )
-            ).fetchone()
-
-            if result is not None:
-                saved_count += 1
-
-    print("Carbon snapshots saved:", saved_count)
 
 def start_ingestion_run(source_name):
     """Create a running ingestion log entry."""
@@ -499,65 +402,57 @@ def finish_ingestion_run(
         raise ValueError("Row counts cannot be negative")
 
     with psycopg.connect(**DB_CONFIG) as conn:
-        result = conn.execute(
-            """
-            UPDATE ingestion_runs
-            SET
-                finished_at = NOW(),
-                status = %s,
-                inserted_rows = %s,
-                updated_rows = %s,
-                error_message = %s
-            WHERE run_id = %s
-              AND status = 'running'
-            RETURNING run_id
-            """,
-            (
-                status,
-                inserted_rows,
-                updated_rows,
-                error_message,
-                run_id
-            )
-        ).fetchone()
+        _finish_ingestion_run(conn, run_id, status, inserted_rows, updated_rows, error_message)
 
-        if result is None:
-            raise ValueError(
-                f"No running ingestion found for run_id={run_id}"
-            )
+
+def _finish_ingestion_run(conn, run_id, status, inserted_rows, updated_rows, error_message):
+    result = conn.execute(
+        """
+        UPDATE ingestion_runs
+        SET
+            finished_at = NOW(),
+            status = %s,
+            inserted_rows = %s,
+            updated_rows = %s,
+            error_message = %s
+        WHERE run_id = %s
+          AND status = 'running'
+        RETURNING run_id
+        """,
+        (
+            status,
+            inserted_rows,
+            updated_rows,
+            error_message,
+            run_id
+        )
+    ).fetchone()
+
+    if result is None:
+        raise ValueError(
+            f"No running ingestion found for run_id={run_id}"
+        )
+
+
 
 
 def run_live_carbon_ingestion(fetch_function=None):
-    """Fetch, store, and log one live carbon ingestion run."""
-    
+    """Fetch, store, and log one live Carbon ingestion run."""
     run_id = start_ingestion_run("carbon_intensity")
+    if fetch_function is None:
+        fetch_function = fetch_live_carbon
 
     try:
-        if fetch_function is None:
-            fetch_function = fetch_live_carbon
-
         records, collected_at = fetch_function()
-
-        inserted, updated = ingest_carbon(records)
-
-        save_carbon_snapshots(records, collected_at)
-
-        finish_ingestion_run(
-            run_id,
-            "success",
-            inserted_rows=inserted,
-            updated_rows=updated
-        )
-
-        print("Carbon ingestion run completed:", run_id)
-
+        ingest_carbon(records, collected_at, run_id=run_id)
     except Exception as exc:
-        finish_ingestion_run(
-            run_id,
-            "failed",
-            error_message=str(exc)
-        )
+        try:
+            finish_ingestion_run(run_id, "failed", error_message=str(exc))
+        except Exception:
+            exc.add_note("Could not record Carbon failure in ingestion_runs")
         raise
+
+    print("Carbon ingestion run completed:", run_id)
 
 
 def ingest_generation(data=None):
@@ -565,6 +460,20 @@ def ingest_generation(data=None):
     if data is None:
         data = load_json("generation_current.json")["data"]
     periods = [data] if isinstance(data, dict) else data
+    if not isinstance(periods, list):
+        raise PayloadValidationError("Generation: expected a period list")
+    rows = []
+    for period in periods:
+        required_fields(period, ("from", "to", "generationmix"), "Generation")
+        bounds = tuple(
+            value.astimezone(timezone.utc)
+            if isinstance(value, datetime) and value.utcoffset() is not None
+            else utc_instant(value, "Generation")
+            for value in (period["from"], period["to"])
+        )
+        fuels = _generation_fuels(period["generationmix"])
+        rows.extend((*bounds, item["fuel"], item["perc"]) for item in fuels)
+    rows = generation_batch(rows)
 
     with psycopg.connect(**DB_CONFIG) as conn:
         source_row = conn.execute(
@@ -587,14 +496,7 @@ def ingest_generation(data=None):
         inserted_rows = 0
         updated_rows = 0
 
-        for period, item in (
-            (period, item)
-            for period in periods
-            for item in period["generationmix"]
-        ):
-            fuel = item["fuel"]
-
-
+        for period_start, period_end, fuel, percentage in rows:
             if fuel not in fuel_ids:
                 raise ValueError(f"Unknown fuel type: {fuel}")
 
@@ -610,8 +512,8 @@ def ingest_generation(data=None):
                 (
                     source_id,
                     fuel_ids[fuel],
-                    period["from"],
-                    period["to"]
+                    period_start,
+                    period_end
                 )
             ).fetchone()
 
@@ -636,9 +538,9 @@ def ingest_generation(data=None):
                 (
                     source_id,
                     fuel_ids[fuel],
-                    period["from"],
-                    period["to"],
-                    item["perc"]
+                    period_start,
+                    period_end,
+                    percentage
                 )
             )
 
@@ -710,6 +612,11 @@ def ingest_weather(weather_data=None):
         updated_rows = 0
 
 
+        batches = []
+        if weather_data is not None:
+            required_fields(weather_data, cities, "Weather")
+
+        # Validate all city batches before the first fact write.
         for city in cities:
             location_row = conn.execute(
                 """
@@ -725,80 +632,14 @@ def ingest_weather(weather_data=None):
                 raise ValueError(f"Location not found: {city}")
 
             location_id, latitude, longitude = location_row
-            if weather_data is None:
-                data = fetch_live_weather(latitude, longitude)
-            else:
-                data = weather_data[city]
-            hourly = data["hourly"]
+            payload = (
+                fetch_live_weather(latitude, longitude) if weather_data is None else weather_data[city]
+            )
+            rows = weather_batch(payload, expected_hours=48 if weather_data is None else None)
+            batches.append((city, location_id, rows))
 
-            fields = [
-                "wind_speed_80m",
-                "wind_direction_80m",
-                "wind_speed_180m",
-                "wind_direction_180m",
-                "sunshine_duration",
-            ]
-
-            times = hourly["time"]
-            if any(len(hourly[field]) != len(times) for field in fields):
-                raise ValueError(f"Hourly data length mismatch: {city}")
-
-            for i, timestamp in enumerate(times):
-                valid_at = datetime.fromisoformat(
-                    timestamp.replace("Z", "+00:00")
-                )
-
-                if valid_at.tzinfo is None:
-                    if data.get("utc_offset_seconds") != 0:
-                        raise ValueError(
-                            f"Expected UTC timestamps for {city}"
-                        )
-                    valid_at = valid_at.replace(tzinfo=timezone.utc)
-
-                
-                values = {
-                    field: hourly[field][i]
-                    for field in fields
-                }
-
-                if all(value is None for value in values.values()):
-                    raise ValueError(
-                        f"All weather measurements are missing for {city}: {timestamp}"
-                    )
-
-
-                for field in (
-                    "wind_speed_80m",
-                    "wind_speed_180m",
-                    "sunshine_duration"
-                ):
-                    value = values[field]
-
-                    if value is not None and (
-                        not isinstance(value, (int, float))
-                        or isinstance(value, bool)
-                        or not 0 <= value < float("inf")
-                    ):
-                        raise ValueError(
-                            f"Invalid {field} value for {city}: {value}"
-                        )
-
-                for field in (
-                    "wind_direction_80m",
-                    "wind_direction_180m"
-                ):
-                    value = values[field]
-
-                    if value is not None and (
-                        not isinstance(value, (int, float))
-                        or isinstance(value, bool)
-                        or not 0 <= value < float("inf")
-                        or value > 360
-                    ):
-                        raise ValueError(
-                            f"Invalid {field} value for {city}: {value}"
-                        )
-
+        for city, location_id, rows in batches:
+            for valid_at, speed_80m, direction_80m, speed_180m, direction_180m, sunshine in rows:
                 existing_row = conn.execute(
                     """
                     SELECT 1
@@ -875,11 +716,11 @@ def ingest_weather(weather_data=None):
                         source_id,
                         location_id,
                         valid_at,
-                        hourly["wind_speed_80m"][i],
-                        hourly["wind_direction_80m"][i],
-                        hourly["wind_speed_180m"][i],
-                        hourly["wind_direction_180m"][i],
-                        hourly["sunshine_duration"][i],
+                        speed_80m,
+                        direction_80m,
+                        speed_180m,
+                        direction_180m,
+                        sunshine,
                     )
                 )
 
@@ -890,8 +731,8 @@ def ingest_weather(weather_data=None):
                         updated_rows += 1
 
 
-            print(f"{city} weather records processed:", len(times))
-            total += len(times)
+            print(f"{city} weather records processed:", len(rows))
+            total += len(rows)
 
     print("Total weather records processed:", total)
     print("Weather inserted:", inserted_rows)

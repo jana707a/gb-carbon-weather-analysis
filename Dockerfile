@@ -9,7 +9,7 @@ RUN python -m pip --isolated --disable-pip-version-check install \
         --index-url https://pypi.org/simple -r requirements.lock \
     && python -m pip check
 
-COPY ingest_data.py run_hourly.py ./
+COPY ingest_data.py run_hourly.py validation_schemas.py ./
 
 USER 65532:65532
 CMD ["python", "run_hourly.py"]
