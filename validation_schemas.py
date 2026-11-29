@@ -16,6 +16,13 @@ WEATHER_FIELDS = {
     "wind_direction_180m": Decimal("360"),
     "sunshine_duration": Decimal("3600"),
 }
+WEATHER_UNITS = {
+    "wind_speed_80m": "km/h",
+    "wind_direction_80m": "°",
+    "wind_speed_180m": "km/h",
+    "wind_direction_180m": "°",
+    "sunshine_duration": "s",
+}
 CARBON_MAX = Decimal("9999999.99")
 UTC = pd.DatetimeTZDtype(unit="ns", tz="UTC")
 
@@ -162,6 +169,12 @@ def weather_batch(payload, *, expected_hours=None):
     required_fields(payload, ("utc_offset_seconds", "hourly"), "Weather")
     if type(payload["utc_offset_seconds"]) is not int or payload["utc_offset_seconds"] != 0:
         raise PayloadValidationError("Weather: expected a zero UTC offset")
+    units = payload.get("hourly_units")
+    if not isinstance(units, dict) or not WEATHER_UNITS.keys() <= units.keys():
+        raise PayloadValidationError("Weather: missing required hourly units")
+    for name, expected in WEATHER_UNITS.items():
+        if units[name] != expected:
+            raise PayloadValidationError(f"Weather: incompatible unit for {name}")
     hourly = required_fields(payload["hourly"], ("time", *WEATHER_FIELDS), "Weather")
     times = hourly["time"]
     if not isinstance(times, list) or not times:
@@ -170,12 +183,14 @@ def weather_batch(payload, *, expected_hours=None):
         raise PayloadValidationError("Weather: unexpected hourly timestamp count")
     if any(not isinstance(hourly[name], list) or len(hourly[name]) != len(times) for name in WEATHER_FIELDS):
         raise PayloadValidationError("Weather: inconsistent hourly array lengths")
+    stamps = [utc_instant(value, "Weather", allow_naive=True) for value in times]
+    if len(set(stamps)) != len(stamps):
+        raise PayloadValidationError("Weather: duplicate normalized timestamp")
+    if any(right < left for left, right in zip(stamps, stamps[1:])):
+        raise PayloadValidationError("Weather: timestamps out of order")
     rows = [
-        (
-            utc_instant(value, "Weather", allow_naive=True),
-            *(_nullable_decimal(hourly[name][i], "Weather") for name in WEATHER_FIELDS),
-        )
-        for i, value in enumerate(times)
+        (stamp, *(_nullable_decimal(hourly[name][i], "Weather") for name in WEATHER_FIELDS))
+        for i, stamp in enumerate(stamps)
     ]
     # Reject non-finite Decimal values before pandas can treat some as null.
     if any(value is not None and not value.is_finite() for row in rows for value in row[1:]):

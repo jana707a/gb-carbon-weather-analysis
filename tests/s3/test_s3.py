@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 import psycopg
 
+import fetch_retry as retry
 import ingest_data as app
 from ingestion_metadata import QuarantineUnavailable, TaskRun
 from validation_schemas import PayloadValidationError
@@ -29,6 +30,11 @@ def weather():
     return {
         "latitude": 52.0, "longitude": -0.1, "model": "synthetic_model",
         "utc_offset_seconds": 0,
+        "hourly_units": {
+            "wind_speed_80m": "km/h", "wind_direction_80m": "°",
+            "wind_speed_180m": "km/h", "wind_direction_180m": "°",
+            "sunshine_duration": "s",
+        },
         "hourly": {"time": [(H + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M") for i in range(n)],
                    "wind_speed_80m": [6] * n, "wind_direction_80m": [None] * n,
                    "wind_speed_180m": [8] * n, "wind_direction_180m": [20] * n,
@@ -66,7 +72,7 @@ class Synthetic(unittest.TestCase):
         cls.reader = {**app.DB_CONFIG, "user": "gb_s3_read_login", "password": os.environ["S3_READER_PASSWORD"]}
 
     def setUp(self):
-        r = patch.object(app.requests, "get", side_effect=AssertionError("External network request forbidden"))
+        r = patch.object(retry.requests, "get", side_effect=AssertionError("External network request forbidden"))
         r.start()
         self.addCleanup(r.stop)
 
@@ -123,7 +129,7 @@ class Synthetic(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT count(*) FROM generation_mix").fetchone()[0], 9)
             conn.execute("SELECT 1 / 0")
 
-        with patch.object(app.requests, "get", side_effect=generation_response), patch.object(TaskRun, "success", fail):
+        with patch.object(retry.requests, "get", side_effect=generation_response), patch.object(TaskRun, "success", fail):
             with self.assertRaises(psycopg.errors.DivisionByZero):
                 app.run_live_generation_ingestion("2020-01-01T00:00:00Z")
         self.assertEqual(self.facts("generation"), original)
@@ -135,7 +141,7 @@ class Synthetic(unittest.TestCase):
         before = self.facts("generation")
         self.query("REVOKE INSERT ON ingestion_meta.quarantine FROM gb_collector")
         try:
-            with patch.object(app.requests, "get", side_effect=generation_response):
+            with patch.object(retry.requests, "get", side_effect=generation_response):
                 with self.assertRaises(QuarantineUnavailable):
                     app.run_live_generation_ingestion("2020-01-01T00:00:00Z")
             self.assertEqual(self.facts("generation"), before)
@@ -154,7 +160,7 @@ class Synthetic(unittest.TestCase):
                 return response(weather())
             raise AssertionError("Unexpected fixture endpoint")
 
-        with patch.object(app.requests, "get", side_effect=fetch), patch.dict(os.environ, {
+        with patch.object(app, "_weather_utc_hour", return_value=H), patch.object(retry.requests, "get", side_effect=fetch), patch.dict(os.environ, {
             "GENERATION_HISTORY_FROM_UTC": "2020-01-01T00:00:00Z"
         }):
             app.run_live_pipeline()
@@ -185,7 +191,7 @@ class Synthetic(unittest.TestCase):
         self.assertEqual(len({r[0] for r in links}), 1)
         self.assertTrue(all(r[1]=="hourly_ingestion" and r[2]==r[3] for r in links))
         self.assertEqual([r[4] for r in links], ["carbon_intensity", "carbon_intensity", "open_meteo"])
-        self.assertTrue(all(r[5].startswith("https://") and r[6:8] == ("s3-v1", "s2-pandera-v1")
+        self.assertTrue(all(r[5].startswith("https://") and r[6:8] == ("s3-v1", "weather-pandera-v2" if r[3] == "weather" else "s2-pandera-v1")
                             and r[10] and r[11] and r[12] and r[13] for r in links))
         self.assertTrue(all(r[8] < r[9] for r in links[:2]))
         self.assertEqual(links[2][8:10], (None, None))
@@ -199,20 +205,21 @@ class Synthetic(unittest.TestCase):
         print("S304 partial Generation kept nine fuel shares and rejected one slot")
         print("S305 Carbon actual NULL and Weather direction NULL with sunshine zero persisted")
         print("S306 3 distinct tasks/datasets, 1 shared cycle, 2 providers; dates and outcomes linked")
-        print("S307 executed tasks linked to seeded S3 column mapping and S2 validation versions")
+        print("S307 executed tasks linked to seeded S3 column mapping and dataset validation versions")
         print("S308 requested London point and returned grid distinct; model and forecast timestamps retained")
 
     def test_S309_S310_freshness_replay_and_non_success(self):
         before = self.facts("weather")
         observed = self.freshness("weather")[0][0]
         generation_seen = self.freshness("generation")
-        with patch.object(app.requests, "get", return_value=response(weather())):
+        with patch.object(app, "_weather_utc_hour", return_value=H), \
+             patch.object(retry.requests, "get", return_value=response(weather())):
             app.run_live_weather_ingestion()
         after = self.freshness("weather")[0][0]
         self.assertGreater(after, observed)
         self.assertEqual(self.facts("weather"), before)
         self.assertEqual(self.counts("weather"), ("success", 144, 0, 0, 144, 0, False))
-        with patch.object(app.requests, "get", return_value=response({"utc_offset_seconds": 5})):
+        with patch.object(retry.requests, "get", return_value=response({"utc_offset_seconds": 5})):
             with self.assertRaises(PayloadValidationError):
                 app.run_live_weather_ingestion()
         app.run_live_generation_ingestion("2099-01-01T00:00:00Z")

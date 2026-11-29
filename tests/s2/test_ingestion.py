@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import psycopg
 
+import fetch_retry as retry
 import ingest_data as app
 from validation_schemas import (
     CARBON_SCHEMA,
@@ -53,6 +54,11 @@ def weather(sunshine=0, wind=5, hours=1):
         "latitude": 51.51147,
         "longitude": -0.13078,
         "utc_offset_seconds": 0,
+        "hourly_units": {
+            "wind_speed_80m": "km/h", "wind_direction_80m": "°",
+            "wind_speed_180m": "km/h", "wind_direction_180m": "°",
+            "sunshine_duration": "s",
+        },
         "hourly": {
             "time": [(H + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M") for i in range(hours)],
             "wind_speed_80m": [wind] * hours,
@@ -66,7 +72,7 @@ def weather(sunshine=0, wind=5, hours=1):
 
 class SyntheticCases(unittest.TestCase):
     def setUp(self):
-        blocker = patch.object(app.requests, "get", side_effect=AssertionError("Real HTTP forbidden"))
+        blocker = patch.object(retry.requests, "get", side_effect=AssertionError("Real HTTP forbidden"))
         blocker.start()
         self.addCleanup(blocker.stop)
 
@@ -330,7 +336,7 @@ class PostgreSQL(SyntheticCases):
             app.ingest_generation([generation(H + timedelta(minutes=1))])
         self.assertEqual(self.scalar("SELECT count(*) FROM generation_mix"), before_gen)
         before_weather = self.scalar("SELECT count(*) FROM weather_hourly")
-        with patch.object(app, "fetch_live_weather", side_effect=[weather(hours=48), weather(hours=48), weather(3601, hours=48)]):
+        with patch.object(app, "_weather_utc_hour", return_value=H), patch.object(app, "fetch_live_weather", side_effect=[weather(hours=48), weather(hours=48), weather(3601, hours=48)]):
             with self.assertRaisesRegex(PayloadValidationError, "invalid typed batch"):
                 app.run_live_weather_ingestion()
         self.assertEqual(self.outcome(), ("failed", 0, 0, True))
@@ -356,12 +362,12 @@ class PostgreSQL(SyntheticCases):
         print("EVIDENCE P05 9 committed rows; replay 0/0; no-valid failure 0/0; no normalization")
 
     def test_P06_weather_three_cities_null_zero_and_replay(self):
-        with patch.object(app, "fetch_live_weather", side_effect=[weather(hours=48)] * 3) as source:
+        with patch.object(app, "_weather_utc_hour", return_value=H), patch.object(app, "fetch_live_weather", side_effect=[weather(hours=48)] * 3) as source:
             app.run_live_weather_ingestion()
         self.assertEqual(self.outcome(), ("success", 144, 0, True))
         requested = [(float(c.args[0]), float(c.args[1])) for c in source.call_args_list]
         self.assertEqual(requested, [(51.51147, -0.13078), (53.4808, -2.2426), (55.9533, -3.1883)])
-        with patch.object(app, "fetch_live_weather", side_effect=[weather(wind=None, hours=48)] * 3):
+        with patch.object(app, "_weather_utc_hour", return_value=H), patch.object(app, "fetch_live_weather", side_effect=[weather(wind=None, hours=48)] * 3):
             app.run_live_weather_ingestion()
         self.assertEqual(self.outcome(), ("success", 0, 0, True))
         self.assertEqual(

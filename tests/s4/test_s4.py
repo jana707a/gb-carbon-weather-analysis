@@ -41,7 +41,11 @@ def generation(url):
 
 
 def weather():
-    return {"utc_offset_seconds": 0, "hourly": {
+    return {"utc_offset_seconds": 0, "hourly_units": {
+            "wind_speed_80m": "km/h", "wind_direction_80m": "°",
+            "wind_speed_180m": "km/h", "wind_direction_180m": "°",
+            "sunshine_duration": "s",
+        }, "hourly": {
         "time": [(H+timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M") for i in range(48)],
         "wind_speed_80m": [6]*48, "wind_direction_80m": [None]*48,
         "wind_speed_180m": [9]*48, "wind_direction_180m": [20]*48,
@@ -152,7 +156,8 @@ class Database(unittest.TestCase):
             self.assertTrue(url.startswith("https://api.open-meteo.com/"))
             calls["weather"] += 1
             return response(429, retry_after="0") if calls["weather"] == 1 else response(payload=weather())
-        with patch.object(retry.requests, "get", side_effect=provider), patch.object(retry.time, "sleep"), \
+        with patch.object(app, "_weather_utc_hour", return_value=H), \
+             patch.object(retry.requests, "get", side_effect=provider), patch.object(retry.time, "sleep"), \
              patch.dict(os.environ, {"GENERATION_HISTORY_FROM_UTC": "2020-01-01T00:00:00Z"}):
             app.run_live_pipeline()
         self.assertEqual(calls, {"carbon": 2, "generation": 1, "weather": 4})
@@ -182,7 +187,8 @@ class Database(unittest.TestCase):
         self.assertEqual(failed, [("carbon","failed",None,True),("generation","skipped","carbon",False),
                                   ("weather","skipped","generation",False)])
         self.assertEqual(self.freshness(), before)
-        with patch.object(retry.requests, "get", side_effect=[response(payload=carbon())]+[response(payload=weather())]*3) as http, \
+        with patch.object(app, "_weather_utc_hour", return_value=H), \
+             patch.object(retry.requests, "get", side_effect=[response(payload=carbon())]+[response(payload=weather())]*3) as http, \
              patch.dict(os.environ, {"GENERATION_HISTORY_FROM_UTC":"2099-01-01T00:00:00Z"}):
             app.run_live_pipeline()
         self.assertEqual(http.call_count, 4)

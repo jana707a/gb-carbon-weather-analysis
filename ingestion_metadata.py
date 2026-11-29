@@ -23,11 +23,11 @@ SOURCES = {
 }
 PAYLOAD_FIELDS = frozenset("""
     data from to intensity forecast actual index generationmix fuel perc latitude longitude
-    utc_offset_seconds hourly time wind_speed_80m wind_direction_80m wind_speed_180m
+    utc_offset_seconds hourly_units hourly time wind_speed_80m wind_direction_80m wind_speed_180m
     wind_direction_180m sunshine_duration
 """.split())
 LABELS = frozenset("""
-    biomass coal imports gas nuclear other hydro solar wind very low moderate high veryhigh verylow
+    biomass coal imports gas nuclear other hydro solar wind very low moderate high veryhigh verylow km/h ° s
 """.split())
 SAFE_VALUE = re.compile(
     r"(?:-?\d{1,16}(?:\.\d{1,16})?|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}"
@@ -257,8 +257,11 @@ def task_run(config, dataset, cycle_id=None, *, requested_start=None, requested_
              endpoint, requested_start, requested_end)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
-            (run_id, cycle_id, dataset, dataset, VERSION, "s2-pandera-v1",
-             endpoint, requested_start, requested_end),
+            (
+                run_id, cycle_id, dataset, dataset, VERSION,
+                "weather-pandera-v2" if dataset == "weather" else "s2-pandera-v1",
+                endpoint, requested_start, requested_end,
+            ),
         )
 
     run = TaskRun(config, run_id, dataset, endpoint, requested_start, requested_end, cycle_id)

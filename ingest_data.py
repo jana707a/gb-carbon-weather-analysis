@@ -246,6 +246,14 @@ def fetch_live_generation(start, end, run=None, rejections=None):
     except ValueError as exc:
         raise PayloadValidationError("Generation: response could not be assigned to slots") from exc
 
+WEATHER_HOURS = 48
+WEATHER_HOUR = timedelta(hours=1)
+
+
+def _weather_utc_hour():
+    return datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+
 def fetch_live_weather(latitude, longitude, run=None):
     """Fetch 48 hours of weather data from Open-Meteo."""
 
@@ -259,9 +267,10 @@ def fetch_live_weather(latitude, longitude, run=None):
             "wind_speed_180m,wind_direction_180m,"
             "sunshine_duration"
         ),
-        "forecast_hours": 48,
+        "forecast_hours": WEATHER_HOURS,
         "timezone": "UTC",
-        "wind_speed_unit": "kmh"
+        "wind_speed_unit": "kmh",
+        "timeformat": "iso8601",
     }
 
     response = fetch(
@@ -537,14 +546,42 @@ def _weather_site(city, latitude, longitude, payload, run):
         "city": city,
         "requested": {"latitude": float(latitude), "longitude": float(longitude)},
         "returned_grid": grid or None,
-        "forecast_hours": 48,
+        "forecast_hours": WEATHER_HOURS,
         "collected_at": run.observed_at.isoformat(),
     }
     model = response.get("model")
     if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,59}", model):
         provenance["provider_model"] = model
+    hourly = response.get("hourly")
+    if isinstance(hourly, dict) and isinstance(hourly.get("time"), list):
+        provenance["returned_timestamp_count"] = len(hourly["time"])
     run.provenance.append(provenance)
     return provenance
+
+
+def _weather_coverage(rows, request_start, receipt_hour):
+    """Test whether a provider current-hour window can contain every valid time."""
+    first, last = rows[0][0], rows[-1][0]
+    missing_between = (last - first) // WEATHER_HOUR + 1 - len(rows)
+    coverage = {
+        "returned_first_valid_at": first.isoformat(),
+        "returned_last_valid_at": last.isoformat(),
+        "validated_hours": len(rows),
+        "missing_internal_hours": missing_between,
+    }
+    if request_start is not None:
+        # forecast_hours includes the provider's current hour. A fetch or retry
+        # crossing an hour may be evaluated by the provider on either side.
+        earliest = max(request_start, last - (WEATHER_HOURS - 1) * WEATHER_HOUR)
+        latest = min(receipt_hour, first)
+        if earliest > latest:
+            raise PayloadValidationError("Weather: timestamps outside the requested forecast window")
+        coverage.update(
+            expected_hours=WEATHER_HOURS,
+            missing_requested_hours=WEATHER_HOURS - len(rows),
+            coverage_status="complete" if len(rows) == WEATHER_HOURS else "partial",
+        )
+    return coverage
 
 
 def ingest_weather(weather_data=None, *, run=None):
@@ -588,22 +625,38 @@ def ingest_weather(weather_data=None, *, run=None):
             location_id, latitude, longitude = location_row
             if run is not None:
                 run.payload = None
-            payload = (
-                fetch_live_weather(latitude, longitude, run) if weather_data is None else weather_data[city]
-            )
+            request_start = receipt_hour = None
+            if weather_data is None:
+                request_start = _weather_utc_hour()
+                payload = fetch_live_weather(latitude, longitude, run)
+                receipt_hour = _weather_utc_hour()
+            else:
+                payload = weather_data[city]
             if run is not None:
                 run.received(payload)
                 site = _weather_site(city, latitude, longitude, payload, run)
-            rows = weather_batch(payload, expected_hours=48 if weather_data is None else None)
+                if request_start is not None:
+                    site["earliest_requested_start"] = request_start.isoformat()
+                    site["latest_requested_end_exclusive"] = (
+                        receipt_hour + WEATHER_HOURS * WEATHER_HOUR
+                    ).isoformat()
+            rows = weather_batch(payload)
             if run is not None:
-                site["returned_first_valid_at"] = min(row[0] for row in rows).isoformat()
-                site["returned_last_valid_at"] = max(row[0] for row in rows).isoformat()
-                site["validated_hours"] = len(rows)
+                site["returned_first_valid_at"] = rows[0][0].isoformat()
+                site["returned_last_valid_at"] = rows[-1][0].isoformat()
+            coverage = _weather_coverage(rows, request_start, receipt_hour)
+            if run is not None:
+                site.update(coverage)
+                run.partial |= coverage.get("coverage_status") == "partial"
             batches.append((city, location_id, rows))
 
         if run is not None:
             run.accepted = sum(len(rows) for _, _, rows in batches)
-            run.coverage = {"cities": len(batches), "validated_forecasts": run.accepted}
+            run.coverage = {
+                "cities": len(batches),
+                "validated_forecasts": run.accepted,
+                "sites": run.provenance,
+            }
 
         for city, location_id, rows in batches:
             for valid_at, speed_80m, direction_80m, speed_180m, direction_180m, sunshine in rows:
