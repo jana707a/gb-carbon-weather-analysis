@@ -1,0 +1,12 @@
+metric,value,unit
+elapsed_ns,30150592,ns
+decoded_bytes,5722,B
+fact_inserts,48,count
+snapshot_inserts,48,count
+field_origins,144,count
+measured_trials,1,count
+warmups,0,count
+updates,0,count
+no_ops,0,count
+coverage_observed,48,count
+coverage_expected,96,count
