@@ -1,0 +1,8 @@
+scope,before_bytes,after_bytes,delta_bytes,delta_kib
+Database,9238207,9860799,622592,608.0
+carbon_intensity,32768,65536,32768,32.0
+carbon_forecast_snapshots,16384,40960,24576,24.0
+generation_mix,24576,57344,32768,32.0
+weather_hourly,24576,90112,65536,64.0
+Four relations incl. indexes,98304,253952,155648,152.0
+Outside four measured relations,9139903,9606847,466944,456.0
