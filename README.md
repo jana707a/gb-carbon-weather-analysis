@@ -1,6 +1,6 @@
 # Great Britain Carbon Intensity and Weather Data Analysis
 
-**Documentation Status:** Day 3 Closed — INT-07 Follow-up Deferred to Day 4. See `DAY3_TEST_PLAN.md` §5.5.
+**Documentation status:** The historical Day 4 record is closed. S0–S4 are accepted within their documented verification scopes. See the [accepted architecture and artifact inventory](docs/s5-accepted-architecture.md), [reconciled ERD](ER_DIAGRAM.md) and [Weather validation review](docs/s5-weather-validation.md). The serving layer is deferred.
 
 ## 1. Project Overview
 
@@ -110,20 +110,11 @@ The provided Docker configuration defines:
 - `postgres_data`: a named volume for PostgreSQL data.
 - `schema.sql`: mounted read-only as `/docker-entrypoint-initdb.d/01-schema.sql` for initialization of a new database data directory.
 
-The `.dockerignore` excludes `.env`, virtual environments, Git metadata, caches, IDE files, and `evidence/` from the Docker build context. It does not replace `.gitignore` for preventing secrets from being committed to Git.
+The collector build context uses a default-deny list with only the Dockerfile, dependency lock and two runtime Python files allowed. Compose forwards only the named collector settings. See [S1 reproducibility and security](docs/s1-reproducibility-security.md) for the verified platform, build procedure and role boundaries.
 
 ### Environment variables
 
-Create a local `.env` file based on `.env.example` and replace the placeholder password with a strong local password. Do not commit `.env` to GitHub.
-
-```dotenv
-PGHOST=db
-PGPORT=5432
-PGDATABASE=gb_energy_project
-PGUSER=gb_energy_user
-PGPASSWORD=replace_with_a_private_password
-GENERATION_HISTORY_FROM_UTC=
-```
+Use a private local copy of `.env.example`. The database service uses the bootstrap password for its environment. The collector receives a separate password and a dedicated login with membership in `gb_collector`. Run initialization, provision approved logins separately, and verify grants before starting a collector. See [S3 migration and runtime evidence](docs/s3-ingestion-metadata.md) for fresh initialization, migration prerequisites and role setup.
 
 Set `GENERATION_HISTORY_FROM_UTC` in the private `.env` for the main Collector before activation. Use an explicit UTC timestamp on an hour boundary in the form `YYYY-MM-DDTHH:00:00Z`. An empty, missing, or invalid value stops the pipeline before a database connection or API call.
 
@@ -191,7 +182,7 @@ The results below refer to `integration/day3` at `24cf233565daf14825d8fc5221ded4
 
 The approved [Day 4 alignment and validation notes](docs/day4-alignment-and-validation.md) describe the T1 analytical rules, accepted T2 results and remaining evidence limits. The [patched T2 Alignment SQL](sql/t2/alignment-check.sql) is a read-only psql reference with explicit transaction-local approval and UTC window requirements. Day 5 dashboard queries will use the accepted analytical rules with their own parameters.
 
-The J2 and I2 technical decisions are recorded with their limitations. Repository integration, deployment and operational activation remain separate milestones. Final Day 4 closure still depends on Reema's R2 disposition and integration acceptance.
+The historical J2 and I2 decisions retain their original limitations. Integration closed the Day 4 engineering record at 13/13, with Jana's independent R2 as the official technical outage and recovery reference. The historical closure applies to the Day 4 record. Remediation acceptance and operational activation have separate gates.
 
 ## Historical Day 3 Evidence (2026-11-22/23)
 

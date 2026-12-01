@@ -1,7 +1,7 @@
 
 services:
   db:
-    image: postgres:18
+    image: postgres:18@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
     environment:
       POSTGRES_DB: gb_energy_project
       POSTGRES_USER: gb_energy_user
@@ -9,6 +9,12 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql
       - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./migrations/001_ingestion_metadata.sql:/docker-entrypoint-initdb.d/02-ingestion-metadata.sql:ro
+      - ./migrations/002_ingestion_grants.sql:/docker-entrypoint-initdb.d/03-ingestion-grants.sql:ro
+      - ./migrations/003_fetch_execution.sql:/docker-entrypoint-initdb.d/04-fetch-execution.sql:ro
+      - ./migrations/004_carbon_reconciliation.sql:/docker-entrypoint-initdb.d/05-carbon-reconciliation.sql:ro
+      - ./migrations/005_executed_lineage.sql:/docker-entrypoint-initdb.d/06-executed-lineage.sql:ro
+      - ./migrations/006_generation_weather_lineage.sql:/docker-entrypoint-initdb.d/07-generation-weather-lineage.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gb_energy_user -d gb_energy_project"]
       interval: 5s
@@ -18,8 +24,18 @@ services:
   collector:
     init: true
     build: .
-    env_file:
-      - .env
+    environment:
+      PGHOST: "${PGHOST:-db}"
+      PGPORT: "${PGPORT:-5432}"
+      PGDATABASE: "${PGDATABASE:-gb_energy_project}"
+      PGUSER: "${PGUSER:-gb_energy_collector}"
+      PGPASSWORD: "${COLLECTOR_PGPASSWORD:-}"
+      GENERATION_HISTORY_FROM_UTC: "${GENERATION_HISTORY_FROM_UTC:-}"
+      CARBON_EXPECTED_DEPLOYMENT_ID: "${CARBON_EXPECTED_DEPLOYMENT_ID:-}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     depends_on:
       db:
         condition: service_healthy

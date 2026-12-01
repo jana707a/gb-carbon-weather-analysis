@@ -1,5 +1,4 @@
-
-# ER Diagram — Day 1 Final Design
+# PostgreSQL ERD — accepted S4 schema
 
 ```mermaid
 erDiagram
@@ -81,3 +80,77 @@ erDiagram
         text error_message
     }
 ```
+
+## Runtime metadata from migrations 001–003
+
+```mermaid
+erDiagram
+    ingestion_runs ||--o| task_runs : "run_id"
+    pipeline_cycles ||--o{ task_runs : "cycle_id"
+    mapping_versions ||--o{ task_runs : "dataset + mapping_version"
+    task_runs ||--o{ quarantine : "run_id"
+    task_runs ||--o{ fetch_attempts : "run_id"
+    pipeline_cycles ||--o{ task_outcomes : "cycle_id"
+    task_runs o|--o| task_outcomes : "optional run_id"
+    pipeline_cycles {
+        uuid cycle_id PK
+        text job_key
+    }
+    mapping_versions {
+        text dataset PK
+        text version PK
+        jsonb fields
+    }
+    task_runs {
+        bigint run_id PK,FK
+        uuid cycle_id FK
+        text task_key
+        text dataset FK
+        text mapping_version FK
+        text validation_version
+        text endpoint
+        timestamptz requested_start
+        timestamptz requested_end
+        timestamptz observed_at
+        jsonb returned_coverage
+        jsonb provenance
+        integer accepted_count
+        integer unchanged_rows
+        boolean quarantine_failed
+    }
+    fetch_attempts {
+        bigint run_id PK,FK
+        smallint operation PK
+        smallint attempt PK
+        text provider
+        timestamptz started_at
+        timestamptz finished_at
+        integer http_status
+        text outcome
+        text reason
+        double delay_seconds
+    }
+    task_outcomes {
+        uuid cycle_id PK,FK
+        text task_key PK
+        bigint run_id FK,UK
+        text outcome
+        text prerequisite
+        text reason
+        timestamptz recorded_at
+    }
+    quarantine {
+        bigint rejection_id PK
+        bigint run_id FK
+        timestamptz rejected_at
+        text scope
+        text reason
+        jsonb payload
+        boolean truncated
+    }
+```
+
+S3 objects live in `ingestion_meta`. Each cycle/task pair is unique. The task mapping is a composite FK and old ingestion runs have no fabricated task record. Request times, observation, coverage, provenance and fact counts can be unknown. Quarantine payloads are capped at 8,192 bytes. `run_lineage` and `dataset_freshness` are views derived from the linked rows, with freshness restricted to successful executions.
+
+
+Migration 003 keys request attempts by (run_id, operation, attempt) and task outcomes by (cycle_id, task_key). A skipped or not_due outcome has no linked run. Retry bookkeeping belongs to the requesting run. The earlier base schema retains the fact business keys and foreign keys described in the [architecture notes](docs/s5-accepted-architecture.md).
