@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from hashlib import sha256
 import time
 
 import requests
@@ -17,6 +18,10 @@ DEFAULT_DELAY = 1.0
 
 class FetchFailure(RuntimeError):
     """The provider response was not available within the fetch policy."""
+
+    def __init__(self, message, *, deferred=False):
+        super().__init__(message)
+        self.deferred = deferred
 
 
 def _retry_delay(value, now):
@@ -54,18 +59,26 @@ def fetch(url, *, run=None, clock=None, sleep=None, wall_time=None, **kwargs):
     for attempt in (1, 2):
         remaining = deadline - clock()
         if remaining <= 0:
-            raise FetchFailure("Fetch budget exhausted before dispatch")
+            raise FetchFailure("Fetch budget exhausted before dispatch", deferred=True)
         if run is not None:
             run.start_attempt(operation, attempt)
             remaining = deadline - clock()
             if remaining <= 0:
-                run.end_attempt(operation, attempt, "budget_exceeded", None, "before_dispatch", None)
-                raise FetchFailure("Fetch budget exhausted before dispatch")
+                record_attempt = getattr(type(run), "record_attempt", None)
+                if record_attempt is not None:
+                    record_attempt(run, operation, attempt, "budget_exceeded", None, "before_dispatch", None)
+                else:
+                    run.end_attempt(operation, attempt, "budget_exceeded", None, "before_dispatch", None)
+                raise FetchFailure("Fetch budget exhausted before dispatch", deferred=True)
         timeout = min(ATTEMPT_SECONDS, remaining)
         response = None
         status = None
         delay = None
         reason = None
+        record_attempt = getattr(type(run), "record_attempt", None)
+        call_at = wall_time() if record_attempt is not None else None
+        receipt_at = None
+        response_sha256 = None
         try:
             response = requests.get(
                 url, allow_redirects=False, timeout=Timeout(total=timeout, connect=min(CONNECT_SECONDS, timeout)),
@@ -75,6 +88,9 @@ def fetch(url, *, run=None, clock=None, sleep=None, wall_time=None, **kwargs):
             retryable = _transient(exc)
             reason = type(exc).__name__
         else:
+            if record_attempt is not None:
+                receipt_at = wall_time()
+                response_sha256 = sha256(response.content).hexdigest()
             status = response.status_code
             retryable = status in TRANSIENT_HTTP
             if not 200 <= status < 300:
@@ -97,14 +113,19 @@ def fetch(url, *, run=None, clock=None, sleep=None, wall_time=None, **kwargs):
             else:
                 outcome = "deferred"
 
-        if run is not None:
+        if record_attempt is not None:
+            record_attempt(run, operation, attempt, outcome, status, reason, delay,
+                           call_at=call_at, receipt_at=receipt_at, response_sha256=response_sha256)
+        elif run is not None:
             run.end_attempt(operation, attempt, outcome, status, reason, delay)
         if outcome == "received":
             return response
         if outcome != "retry":
-            raise FetchFailure(f"Provider fetch: {outcome}")
+            raise FetchFailure(f"Provider fetch: {outcome}", deferred=outcome == "deferred")
         if delay >= deadline - clock():
-            if run is not None:
+            if record_attempt is not None:
+                record_attempt(run, operation, attempt, "deferred", status, reason, delay)
+            elif run is not None:
                 run.end_attempt(operation, attempt, "deferred", status, reason, delay)
-            raise FetchFailure("Provider fetch: deferred")
+            raise FetchFailure("Provider fetch: deferred", deferred=True)
         sleep(delay)

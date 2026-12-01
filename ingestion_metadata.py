@@ -86,12 +86,26 @@ class QuarantineUnavailable(RuntimeError):
     """Rejected inputs could not be committed to their durable sink."""
 
 
+@contextmanager
+def transaction(config, session=None):
+    """Use a short transaction on the existing cycle session when supplied."""
+    if session is None:
+        with psycopg.connect(**config) as conn:
+            yield conn
+    else:
+        with session.transaction():
+            yield session
+
+
 class TaskRun:
-    def __init__(self, config, run_id, dataset, endpoint, requested_start, requested_end, cycle_id):
+    def __init__(self, config, run_id, dataset, endpoint, requested_start, requested_end, cycle_id, *, session=None):
         self.config = config
+        self.session = session
         self.cycle_id = cycle_id
         self.fetch_deadline = None
         self.fetch_count = 0
+        self.fetch_location_id = None
+        self.received_attempt = None
         self.partial = False
         self.run_id = run_id
         self.dataset = dataset
@@ -104,34 +118,69 @@ class TaskRun:
         self.payload = None
         self.accepted = None
 
+    def transaction(self):
+        return transaction(self.config, self.session)
+
     def fetch_operation(self, now, budget):
         if self.fetch_deadline is None:
             self.fetch_deadline = now + budget
         self.fetch_count += 1
+        self.received_attempt = None
         return self.fetch_deadline, self.fetch_count
 
     def start_attempt(self, operation, attempt):
-        provider = "Open-Meteo" if self.dataset == "weather" else "NESO"
-        with psycopg.connect(**self.config) as conn:
-            conn.execute(
-                """
-                INSERT INTO ingestion_meta.fetch_attempts (run_id, operation, attempt, provider)
-                VALUES (%s, %s, %s, %s)
-                """,
-                (self.run_id, operation, attempt, provider),
-            )
+        self.record_attempt(operation, attempt, "started", None, None, None)
 
-    def end_attempt(self, operation, attempt, outcome, status, reason, delay):
-        with psycopg.connect(**self.config) as conn:
+    def record_attempt(self, operation, attempt, outcome, status, reason, delay, *,
+                       call_at=None, receipt_at=None, response_sha256=None):
+        with self.transaction() as conn:
             conn.execute(
-                """
-                UPDATE ingestion_meta.fetch_attempts
-                SET finished_at = clock_timestamp(), outcome = %s,
-                    http_status = %s, reason = %s, delay_seconds = %s
-                WHERE run_id = %s AND operation = %s AND attempt = %s
-                """,
-                (outcome, status, reason, delay, self.run_id, operation, attempt),
+                """SELECT ingestion_meta.dataset_lineage_attempt(
+                    %s,%s::smallint,%s::smallint,%s::smallint,%s,%s,%s,%s,%s,%s,%s)""",
+                (self.run_id, operation, attempt, self.fetch_location_id, outcome,
+                 status, reason, delay, call_at, receipt_at, response_sha256),
             )
+        if outcome == "received":
+            self.received_attempt = (operation, attempt)
+
+    def apply_dataset(self, batches):
+        self.accepted = sum(len(batch["rows"]) for batch in batches)
+        if self.observed_at is None:
+            raise RuntimeError("A managed dataset write requires an observation")
+        arguments = (self.dataset, self.run_id, Jsonb(batches), Jsonb({
+            "endpoint": self.endpoint,
+            "observed_at": self.observed_at.isoformat(),
+            "coverage": self.coverage,
+            "provenance": self.provenance or None,
+            "partial": self.partial,
+        }))
+        known_seals = None
+        try:
+            with self.transaction() as conn:
+                inserted, updated, known_seals = conn.execute(
+                    "SELECT * FROM ingestion_meta.dataset_lineage_apply(%s,%s,%s,%s)", arguments
+                ).fetchone()
+                if len(known_seals) != len(batches) or any(
+                    (seal["operation"], seal["attempt"]) != (batch["operation"], batch["attempt"])
+                    for seal, batch in zip(known_seals, batches, strict=True)
+                ):
+                    raise RuntimeError("Authoritative dataset seals do not match the accepted attempts")
+        except (psycopg.OperationalError, psycopg.InterfaceError) as error:
+            try:
+                with psycopg.connect(**self.config, options="-c default_transaction_read_only=on") as reader:
+                    committed, = reader.execute(
+                        "SELECT ingestion_meta.dataset_lineage_readback(%s,%s)",
+                        (self.run_id, Jsonb(batches)),
+                    ).fetchone()
+                if committed is None or (known_seals is not None and committed != known_seals):
+                    error.add_note("Exact dataset lineage readback unresolved; cycle stopped")
+                else:
+                    error.add_note("Exact dataset lineage seals: " + ",".join(
+                        seal["receipt_sha256"] for seal in committed))
+            except psycopg.Error:
+                error.add_note("Dataset lineage readback unavailable; cycle stopped")
+            raise
+        return inserted, updated
 
     def received(self, payload, at=None):
         self.payload = payload
@@ -142,7 +191,7 @@ class TaskRun:
         if not projected:
             return
         try:
-            with psycopg.connect(**self.config) as conn:
+            with self.transaction() as conn:
                 with conn.cursor() as cursor:
                     cursor.executemany(
                         """
@@ -205,10 +254,97 @@ class TaskRun:
 
     def fail(self, error):
         try:
-            with psycopg.connect(**self.config) as conn:
+            with self.transaction() as conn:
                 self._finish(conn, "failed", 0, 0, error)
         except Exception:
             error.add_note("Failed ingestion status could not be persisted")
+
+
+class CarbonRun(TaskRun):
+    """Use the database-issued Carbon operation and its existing attempt ledger."""
+
+    def __init__(self, config, session, run_id, cycle_id):
+        super().__init__(config, run_id, "carbon", None, None, None, cycle_id, session=session)
+        self.operation = 1
+        self.accepted_attempt = None
+
+    def fetch_operation(self, now, budget):
+        deadline, _ = super().fetch_operation(now, budget)
+        return deadline, self.operation
+
+    def start_attempt(self, operation, attempt):
+        self.record_attempt(operation, attempt, "started", None, None, None)
+
+    def record_attempt(self, operation, attempt, outcome, status, reason, delay, *,
+                       call_at=None, receipt_at=None, response_sha256=None):
+        with self.transaction() as conn:
+            conn.execute(
+                """SELECT ingestion_meta.carbon_attempt(
+                    %s,%s::smallint,%s::smallint,%s,%s,%s,%s,%s,%s,%s)""",
+                (self.run_id, operation, attempt, outcome, status, reason, delay,
+                 call_at, receipt_at, response_sha256),
+            )
+        if outcome == "received":
+            self.accepted_attempt = attempt
+
+    def fail_operation(self, reason):
+        with self.transaction() as conn:
+            conn.execute("SELECT ingestion_meta.carbon_fail(%s,%s::smallint,%s)",
+                         (self.run_id, self.operation, reason))
+
+    def quarantine_operation(self, wire=None):
+        payload, truncated = bounded_payload(self.payload) if wire is None else (None, False)
+        try:
+            with self.transaction() as conn:
+                conn.execute(
+                    "SELECT ingestion_meta.carbon_quarantine(%s,%s::smallint,%s::smallint,%s,%s,%s)",
+                    (self.run_id, self.operation, self.accepted_attempt, wire,
+                     Jsonb(payload) if payload is not None else None, truncated),
+                )
+        except (psycopg.OperationalError, psycopg.InterfaceError):
+            # A sink commit might have succeeded. Do not replace an unknown result.
+            raise
+        except psycopg.DatabaseError as error:
+            raise QuarantineUnavailable("Carbon rejection could not be committed") from error
+
+    def reject_operation(self, reason):
+        try:
+            self.quarantine_operation()
+        except QuarantineUnavailable:
+            self.fail_operation("quarantine_failed")
+            return
+        self.fail_operation(reason)
+
+    def apply_operation(self, wire, collected_at, raw_count):
+        identity = (self.run_id, self.operation, self.accepted_attempt, collected_at, raw_count, wire)
+        readback_sql = (
+            "SELECT * FROM ingestion_meta.carbon_lineage_readback(%s,%s::smallint,%s::smallint,%s,%s,%s)"
+        )
+        sealed = None
+        try:
+            with self.transaction() as conn:
+                result, = conn.execute(
+                    "SELECT ingestion_meta.carbon_apply(%s,%s::smallint,%s::smallint,%s,%s,%s)",
+                    identity,
+                ).fetchone()
+                sealed = conn.execute(readback_sql, identity).fetchone()
+                if sealed is None or sealed[0] != result:
+                    raise RuntimeError("Authoritative Carbon lineage readback disagrees with the writer")
+        except (psycopg.OperationalError, psycopg.InterfaceError) as error:
+            try:
+                with psycopg.connect(**self.config, options="-c default_transaction_read_only=on") as reader:
+                    committed = reader.execute(readback_sql, identity).fetchone()
+                if committed is None or (sealed is not None and committed != sealed):
+                    error.add_note("Exact Carbon operation readback: unresolved; cycle stopped")
+                else:
+                    state, receipt_sha256 = committed
+                    error.add_note(f"Exact Carbon operation readback: {state}; cycle stopped")
+                    if receipt_sha256 is not None:
+                        error.add_note(f"Exact Carbon lineage receipt SHA-256: {receipt_sha256}")
+            except psycopg.Error:
+                error.add_note("Carbon operation readback unavailable; cycle stopped")
+            raise
+        return result
 
 
 def _outcome(conn, cycle_id, dataset, status, run_id, reason):
@@ -221,10 +357,10 @@ def _outcome(conn, cycle_id, dataset, status, run_id, reason):
     )
 
 
-def record_unrun_tasks(config, cycle_id, datasets, status, reason):
+def record_unrun_tasks(config, cycle_id, datasets, status, reason, *, session=None):
     if not datasets:
         return
-    with psycopg.connect(**config) as conn:
+    with transaction(config, session) as conn:
         conn.execute(
             "INSERT INTO ingestion_meta.pipeline_cycles VALUES (%s, %s) ON CONFLICT DO NOTHING",
             (cycle_id, JOB),
@@ -234,10 +370,10 @@ def record_unrun_tasks(config, cycle_id, datasets, status, reason):
 
 
 @contextmanager
-def task_run(config, dataset, cycle_id=None, *, requested_start=None, requested_end=None):
+def task_run(config, dataset, cycle_id=None, *, requested_start=None, requested_end=None, session=None):
     source, endpoint = SOURCES[dataset]
     cycle_id = cycle_id if cycle_id is not None else uuid4()
-    with psycopg.connect(**config) as conn:
+    with transaction(config, session) as conn:
         conn.execute(
             "INSERT INTO ingestion_meta.pipeline_cycles VALUES (%s, %s) ON CONFLICT DO NOTHING",
             (cycle_id, JOB),
@@ -264,7 +400,7 @@ def task_run(config, dataset, cycle_id=None, *, requested_start=None, requested_
             ),
         )
 
-    run = TaskRun(config, run_id, dataset, endpoint, requested_start, requested_end, cycle_id)
+    run = TaskRun(config, run_id, dataset, endpoint, requested_start, requested_end, cycle_id, session=session)
     try:
         yield run
     except PayloadValidationError as error:
@@ -274,6 +410,8 @@ def task_run(config, dataset, cycle_id=None, *, requested_start=None, requested_
             run.fail(unavailable)
             raise unavailable from error
         run.fail(error)
+        raise
+    except (psycopg.OperationalError, psycopg.InterfaceError):
         raise
     except Exception as error:
         run.fail(error)

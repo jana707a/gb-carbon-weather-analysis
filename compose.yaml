@@ -12,6 +12,9 @@ services:
       - ./migrations/001_ingestion_metadata.sql:/docker-entrypoint-initdb.d/02-ingestion-metadata.sql:ro
       - ./migrations/002_ingestion_grants.sql:/docker-entrypoint-initdb.d/03-ingestion-grants.sql:ro
       - ./migrations/003_fetch_execution.sql:/docker-entrypoint-initdb.d/04-fetch-execution.sql:ro
+      - ./migrations/004_carbon_reconciliation.sql:/docker-entrypoint-initdb.d/05-carbon-reconciliation.sql:ro
+      - ./migrations/005_executed_lineage.sql:/docker-entrypoint-initdb.d/06-executed-lineage.sql:ro
+      - ./migrations/006_generation_weather_lineage.sql:/docker-entrypoint-initdb.d/07-generation-weather-lineage.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gb_energy_user -d gb_energy_project"]
       interval: 5s
@@ -28,6 +31,7 @@ services:
       PGUSER: "${PGUSER:-gb_energy_collector}"
       PGPASSWORD: "${COLLECTOR_PGPASSWORD:-}"
       GENERATION_HISTORY_FROM_UTC: "${GENERATION_HISTORY_FROM_UTC:-}"
+      CARBON_EXPECTED_DEPLOYMENT_ID: "${CARBON_EXPECTED_DEPLOYMENT_ID:-}"
     security_opt:
       - no-new-privileges:true
     cap_drop:
