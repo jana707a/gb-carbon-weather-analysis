@@ -1,0 +1,6 @@
+source,http_status,decoded_bytes,response_elapsed_ms,content_encoding
+carbon,200,11145,1363.83,none
+generation,200,1631,391.22,none
+London,200,2470,387.94,deflate
+Manchester,200,2469,216.38,deflate
+Edinburgh,200,2498,117.64,deflate

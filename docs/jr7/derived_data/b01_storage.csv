@@ -1,0 +1,6 @@
+scope,before_bytes,after_bytes,delta_bytes,delta_kib
+Database,9295551,9598655,303104,296.0
+Tables incl. TOAST,172032,311296,139264,136.0
+Indexes,393216,548864,155648,152.0
+21 project relations incl. indexes,565248,860160,294912,288.0
+Outside project inventory,8730303,8738495,8192,8.0

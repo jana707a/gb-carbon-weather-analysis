@@ -1,0 +1,65 @@
+-- D5-R / R03 / V07 — Freshness and Safe Quality
+-- Author: Reema | Revision: v04 (2026-12-02; specification update only; no executable SQL change)
+-- Status: SPECIFICATION ONLY — PENDING CENTRAL SAFE METADATA MAPPING.
+-- This required SQL-named deliverable intentionally contains comments only.
+-- No executable query is supplied for unavailable metadata. Do not register
+-- this file as a saved question until Integration supplies an approved query.
+-- References: individual D5-R brief (R03 and delivery list),
+-- Day5_Shared_Data_Contract_v01.md sections 2, 3, 5, 6, 7;
+-- Day5_Final_Implementation_Plan_v01.md; Acceptance Matrix V07.
+-- Detailed binding specification: ../05_Integration_Notes.md, R03-01–06.
+-- Existing authorized analytical outputs: D5-R-V07_coverage.sql (R02)
+-- and D5-R-V02_generation.sql (R01). Neither is modified by this file.
+--
+-- Logical output contract (not physical columns or an existing view):
+-- dataset text (carbon, generation, weather); reporting scope per approved
+-- dataset/time grain; city/fuel only where an approved dimension exists.
+-- last_successful_observation_utc timestamptz nullable — PENDING;
+-- last_successful_run_utc timestamptz nullable — PENDING;
+-- last_change_utc timestamptz nullable — PENDING;
+-- outcome text nullable, approved vocabulary — PENDING.
+-- Unit for timestamps: offset-aware UTC. One row per dataset and approved
+-- reporting scope; expected three dataset rows for dataset-only latest status,
+-- once all three mappings are approved. More granular cardinality and key
+-- depend on approved scope; do not duplicate national values by city/fuel.
+-- Logical key: dataset plus approved reporting scope/dimensions, if applicable.
+-- Parameters: no executable parameters here. For analytical valid-time cards,
+-- use existing start_utc/end_utc, inclusive/exclusive UTC whole-hour window
+-- up to 48h; city and fuel_type only as applicable. For metadata cards,
+-- Integration must confirm reporting scope and parameter mapping separately.
+--
+-- Semantics: latest valid period is not latest successful observation.
+-- Successful unchanged observation may advance observation but not change.
+-- Successful run and successful observation are distinct. NOT_DUE must not
+-- advance Generation observation freshness. Carbon and Generation outcomes
+-- remain independent even when sharing a provider. Never infer these fields
+-- from MAX(last_collected_at), valid time, coverage or current time alone.
+-- Unknown mapping: display PENDING, never invent a timestamp or outcome.
+--
+-- Other R03 indicators reuse existing outputs (no duplicate SQL required):
+-- Data Availability: R02 counts, mapping_status and coverage_basis;
+-- apply ordered presentation rules in Integration Notes R03-03.
+-- Coverage Status: R02 coverage_status and coverage_basis (R03-05).
+-- Generation deviation: reuse the exact R01 V02 sum_warning nullable Boolean
+-- derived from the raw weighted numerator before division:
+-- ABS(total_weighted_percentage_seconds - 360000) > 3600.
+-- Do not recalculate from rounded/display sum_pct. Grain: distinct national
+-- hour_utc. V02 repeats national diagnostics across fuel rows, so deduplicate
+-- by hour_utc before aggregation. Count eligible hours as distinct hour_utc
+-- where sum_warning IS NOT NULL; count warnings as distinct hour_utc where
+-- sum_warning IS TRUE. Eligible hours > 0 with zero warnings means ZERO
+-- WARNINGS; eligible hours = 0 means NO ELIGIBLE HOURS (not zero warnings).
+-- Incomplete mix remains NULL / not evaluable, never FALSE.
+-- Preserve genuine zero, missing rows, NULL, No Data and confirmed N/A.
+--
+-- Integration handoff: confirm actual authorized safe aggregate source and
+-- field semantics, outcome vocabulary and reporting scope; implement a
+-- read-only SELECT against those approved inputs only. See Integration Notes.
+-- No raw errors, payloads, private schemas, administrative grants or writes.
+-- Validation: ../03_Validation/validation.csv R03-F01 through R03-F11;
+-- The R03-F09 expected scenario includes exact strict-threshold boundary
+-- cases generated from NUMERIC(5,2) inputs with unequal interval durations.
+-- expected results only. Phase 2 executed V02 and three derived national
+-- warning-count assertions; those supporting assertions passed. This does NOT
+-- execute this comment-only Freshness artifact. Full R03-F01..F11 remain NOT RUN;
+-- approved safe metadata mapping, central verification and leader acceptance PENDING.

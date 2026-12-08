@@ -1,0 +1,56 @@
+name: gbcw-academic-storage
+
+services:
+  academic-db:
+    image: postgres:18.7@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
+    platform: linux/amd64
+    pull_policy: never
+    environment:
+      POSTGRES_USER: academic_bench
+      POSTGRES_DB: academic_scratch
+      POSTGRES_PASSWORD_FILE: /run/secrets/scratch_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      TZ: UTC
+    secrets: [scratch_password]
+    networks: [scratch]
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "academic_bench", "-d", "academic_scratch"]
+      interval: 2s
+      timeout: 2s
+      retries: 12
+
+  academic-runner:
+    image: gbcw-academic-storage-runner:v01
+    build:
+      context: .
+    platform: linux/amd64
+    pull_policy: never
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    secrets: [scratch_password]
+    networks: [scratch]
+    volumes:
+      - type: bind
+        source: ${ACADEMIC_SNAPSHOT_DIR:?Set the verified snapshot directory}
+        target: /snapshot
+        read_only: true
+      - parquetwork:/work
+
+networks:
+  scratch:
+    name: gbcw-academic-storage_scratch
+    internal: true
+
+volumes:
+  pgdata:
+    name: gbcw-academic-storage_pgdata
+  parquetwork:
+    name: gbcw-academic-storage_parquetwork
+
+secrets:
+  scratch_password:
+    file: ${ACADEMIC_SCRATCH_PASSWORD_FILE:?Set a dedicated scratch credential file}

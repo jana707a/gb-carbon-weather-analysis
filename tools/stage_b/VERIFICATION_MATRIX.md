@@ -1,0 +1,64 @@
+# B-R1 independent verification matrix
+
+Scope: the 18 saved analytical questions in the frozen dashboard, identified by
+their historical IDs in the matched M42 semantic readback. Fresh physical IDs
+may differ. Use the saved native-query hashes and semantic names, not IDs, to
+match deployment results. The nine source-credit descriptions do not alter
+the query bodies or the three filter identities.
+
+T = offset-aware UTC timestamp, D = decimal, N = integer count or ID, B = bool,
+S = text/enum, A = ordered array. Listed schemas give the typed keyed verification
+projection. For queries returning extra diagnostics (including expansions of
+owner SELECT *), capture the full saved tabular response and its ordered
+column names/types first, then verify the named metrics and diagnostics. Reject
+any missing, duplicated or unexpected logical key. Compare IDs, UTC keys, counts,
+flags, statuses, NULLs and exact output-column names exactly. Compare numeric
+source decimals exactly, and calculated values after the card query's documented
+scale/rounding. For unrounded division require error at most 0.000000000001 in
+the raw numeric result. Keep display rounding separate. A zero amount is an
+observed value, never a substitute for NULL or an unobserved status.
+
+| Card and definition | Required independent inputs and algorithm | Comparison keys, units and expected typed projection | Available evidence, actual status and remaining operation |
+|---|---|---|---|
+| 40 V01 National Carbon | NESO Carbon interval facts and UTC grid. Reject an intersecting nonexact interval even if both exact half-hours exist. Compute Forecast/Actual independently only with two valid values. Report physical stored keys separately from usable metric keys. | T hour_utc; D forecast_gco2_kwh, actual_gco2_kwh, coverage percentages; N expected_slots, stored_slots, forecast_usable_slots, actual_usable_slots, unexpected_rows and missing counts; S interval_status/forecast_basis; A ordered contributing intensity IDs. | Snapshot coverage checked: Dec 3 Forecast 32/48, Actual 0/48. Fetch installed response and compare both complete-hour series and diagnostic columns. |
+| 41 V01 trailing Actual | Same Carbon facts plus H−2 lookback and exact UTC grid. Average three consecutive structurally complete non-NULL Actual hours only; mean NULL otherwise. | S actual_mean_status; T hour_utc; N complete_hours_in_window; D Actual mean (gCO2/kWh). | Snapshot recheck gives 0/24 numeric means. Compare exact window counts/status and rendered unit with final result. |
+| 42 V01 fixed J02 | Four exact predeclared half-hours [2026-12-03 11:00,13:00) UTC, Carbon fact and forecast vintages, strict collected_at earlier than 11:00 with snapshot ID tie-break. For absent Actual, no matched error. Keep any later-acquired Actual separate. | S expected_key_id (unique key), source_name and analytical_status; T period_start/end/cutoff/cohort/selected_snapshot_collected_at; N intensity and snapshot IDs plus cohort and overall counts; D selected_forecast_value, actual_value_currently_stored, baseline values/errors/coverage and MAE; B cohort_valid. | Four NULL Actuals independently confirmed in snapshot; forecasts 240/241/240/239 and vintages in retained J02 E4 only. Compare current 4-key reference to retained E4; an empty clean cohort cannot prove historical vintages. Stage C conditional. |
+| 43 V01 Carbon/Wind context | National Carbon and Generation facts on identical UTC hours. Compare independent complete-hour Forecast and Actual branches against fixed national Wind only after all nine fuel intervals are complete. Duration-weighted pct, no City/Fuel dependency. Separately classify Actual and Forecast coverage and pair status. | T hour_utc; S fuel_code=wind; D share_pct, paired_actual_gco2_kwh, paired_latest_forecast_gco2_kwh, actual_pair_coverage_pct, forecast_pair_coverage_pct; N expected_hours, actual_pair_count, forecast_pair_count; B own eligibility; S separate status/interpretation. Inherited mix/coverage diagnostics remain in the result. | New 24-row snapshot reference with 5 Forecast pairs and 0 Actual. Compare actual projected values, missing-hour keys and denominators using the authorized saved result. |
+| 44 V02 national fuel shares | Generation facts plus nine-fuel dimension and UTC grid. Clip intervals, require contiguous nonoverlap and coverage for every fuel and exclude unknown fuel sets. Seconds-weighted shares before Fuel selection. NULL when incomplete. | T hour_utc; S fuel_code; D share_pct, sum_pct, coverage durations; B complete_hour, fuel_set_complete, sum_warning; N coverage, unmatched and interval diagnostics. Keep threshold strict >1 pp before rounding. | Snapshot 12.55% reference and AC08 field origins/receipt evidence accepted. Full hours × fuels including gaps and selected Fuel invariance compare at final reference load. |
+| 45 V03 wind speeds | Exact Weather valid_at=H for each approved city. Expand each row to two 80m/180m tuples without aggregate, fill or height loss. | T hour_utc; S wind_series (exact existing compact city/height name); D Wind speed (km/h). | Three Manchester point checks and retained 48-key Manchester result. Verify six full keys/series and final trace values; no need to rerun the accepted Manchester probe absent drift. |
+| 46 V03 wind directions | Exact same-city Weather H row. Distinguish missing-row versus present NULL per height. Preserve 0° and use no linear average for circular angles. | T hour_utc; S city; D direction80_deg, direction180_deg; S direction80_status, direction180_status. | Independent snapshot availability and Manchester points available. Compare exact installed numeric directions and branch statuses. |
+| 47 V04 sunshine | Use Weather facts with valid_at=H+1 for [H,H+1); include the right boundary input for last displayed hour. Value zero remains valid. | T hour_utc; S city; D Sunshine (seconds). | Accepted 72 city-hours and Manchester NULL/2220.09/zero points. Compare same city/hour after direct typed input reconciliation; no repeated standalone probe absent drift. |
+| 48 V05 wind/80m | Independent Card 44 Wind national hour and same-city H 80m input. Emit only eligible pairs, retain independent 180m eligibility and diagnostics in unfiltered owner projection. | T hour_utc, wind_valid_at_utc; S city/generation_share_scope; D national_wind_share_pct, wind80_kmh (and both-height diagnostics); B pair_eligible_80m/180m; N/A exact contributing IDs and city coverage; S source statuses. | Retained inputs give 5 eligible associations per city in December 3. Compare all projected pairs for this height. |
+| 49 V05 wind/180m | Same inputs as 48, select eligibility for 180m alone; preserve 80m fields as distinct diagnostics. | Same owner projection as 48, keyed T hour_utc/S city; compare D wind180_kmh and exact pair_eligible_180m. | Retained inputs give 5 associations per city. Compare all 180m rows; national shares repeated across cities remain nonadditive. |
+| 50 V06 Solar/sunshine | Same complete national Solar hour and H+1 same-city seconds. Preserve valid zero and missing/null status. | T hour_utc, sunshine_valid_at_utc; S city/generation_share_scope/sunshine_value_status/pair_status; D national_solar_share_pct, sunshine_seconds; B pair_eligible; N/A contributor IDs and pair diagnostic counts. | Retained inputs give 5 associations per city. Compare full keyed pair set and use only descriptive coverage. |
+| 51 V07 requested-window coverage | Calendar denominator of exact Carbon half-hours and Weather aligned per-city/metric hours. Distinguish stored record and usable non-NULL metric. Generation due unknown here by design. | S dataset, metric, time_grain, city, fuel_code, coverage_status, mapping_status; N expected_count, stored_count, usable_count, missing_count, unusable_or_missing_count; D coverage_pct at two decimals. Logical key dataset/metric/city/fuel. | Snapshot counts retained, including five Weather metrics and separate Carbon measures. Compare all rows and verify Generation pending NULL denominators; use actual dry-run covered statuses where observed. |
+| 52 V07 mix deviation hours | Count distinct fully evaluable national hours from unfiltered mix; compare weighted total difference before division against 3,600 pct-seconds, strict >. | One row; N eligible_hours, warning_hours. warning_hours NULL means unevaluable; zero means evaluable with no warning. | Snapshot gives 5 eligible and 0 warnings. Confirm the installed one-row result for the reference population. |
+| 53 V05 city wind-pair coverage | Per city, H pairs from 48 and 49, denominator all requested hours including complete gaps. | S city; N expected_pair_count_per_city, valid_pair_count_80m, valid_pair_count_180m; D pair_coverage_80m_pct, pair_coverage_180m_pct rounded to two decimals. | Snapshot supports count evidence. Compare all cities' counts and exact rounded percentages. |
+| 54 V06 city Solar/sunshine coverage | Per city, use eligible records from 50 and all requested hours; zero sunshine counts. | S city; N expected_pair_count_per_city, valid_pair_count_per_city; D pair_coverage_pct rounded to two decimals. | Snapshot supports count evidence. Compare all city responses including zero eligible city rows when present. |
+| 55 V07 slot outcomes | Fixed six historical reference slots, operation 1 exact H→H+48h, exactly one matching Carbon cycle in [slot,slot+5 min), closed latch and 3 outcomes. Cross join datasets. Cumulative max physical successful finish vs change finish (positive writes or Carbon snapshot inserts), independent of later display filter. Confirm NOT_DUE vs bounds vs pending. | T slot_utc + S dataset; S outcome and due_status; T last_successful_run_utc, last_change_run_finished_utc, due_start_utc, due_end_utc, nullable by branch. | Retained I03 outcomes and M42 18 inert pending rows are available. Pending independent result comparison from approved operational evidence and rendered dry-run response. Separate demo readback owns demo slots. |
+| 56 V07 observation freshness | Three-source dimension, latest non-NULL observation among physical successful runs per dataset, independent of Date/City/Fuel. For Carbon separately compute latest Actual observation from committed operations with accepted Actual, and latest recorded field change; other datasets have NULL in those Carbon-only fields. | S dataset; T last_successful_observation_utc, carbon_actual_observation_utc, carbon_actual_change_utc, all nullable. | Accepted I03/V07/AC07 scoped readbacks. Pending independent comparison using authorized safe observation metadata. No invented Actual. |
+| 57 V07 operational Generation due coverage | Select historical slots inside the date range, count confirmed vs pending, union distinct confirmed due UTC hours intersected with Date, then calculate stored interval presence and usable full mix hours by expected fuel. Preserve unknown pending denominator and confirmed zero-due N/A as distinct cases. | S fuel_code key, coverage_basis/status; N confirmed_slots, pending_slots, expected_count, stored_count, usable_count, missing_count, stored_unusable_count, unusable_or_missing_count; D coverage_pct (NULL for pending or zero). | M42 pending and I03 committed due readbacks retained; independent fresh comparison pending. Verify from approved safe operational evidence and facts. No provider call for a historical case. |
+
+## Smallest final comparison batch
+
+Use the same authorized saved result for the complete card comparison and
+rendering. Bind the default Date, City and Fuel exactly and record the JSON
+response's original columns, row keys, null flags and safe metadata. Produce
+one immutable independent reference population from the accepted snapshot plus
+retained forecast vintage and applicable operational evidence. For a genuinely
+fresh isolated demo output, use an identity-checked read-only facts/readback on
+the rehearsal deployment, reuse the operational readback SELECT, and compare
+displayed contributors to its assigning receipts. Reuse existing comparisons
+where inputs and semantic pins still match. No extra upstream request or
+benchmark is needed. Selective historical and fresh report rows must have
+distinct UTC scope, version and evidence labels.
+
+The existing dashboard source supplies credits through question descriptions.
+Verify the rendered placement and the link behavior at the pinned release.
+If it does not render near the displayed Weather group, the next smallest
+candidate is one supported native Markdown text box immediately before that
+group, using the existing credit and licence links. First confirm the
+installed control and available space. Any extra element or row movement
+needs a separate reviewed display-only change; it must never replace an
+analytical question, disturb its mappings or be counted as a nineteenth query.
+Adjacent figure/slide credit remains required. AC04 stays PARTIAL.

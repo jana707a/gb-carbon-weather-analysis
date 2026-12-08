@@ -1,0 +1,80 @@
+name: gbcw-day5-i02
+
+services:
+  db:
+    image: postgres:18.7@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
+    platform: linux/amd64
+    pull_policy: never
+    environment:
+      POSTGRES_USER: gbcw_day5_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/secrets/bootstrap_password
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+      TZ: UTC
+    command: ["postgres", "-c", "timezone=UTC", "-c", "log_timezone=UTC"]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./schema.sql:/day5/schema.sql:ro
+      - ./migrations:/day5/migrations:ro
+    secrets: [bootstrap_password]
+    networks: [backend]
+
+  metabase:
+    image: metabase/metabase:v0.65.7@sha256:f8dbde1aa67b525ed64637f1903a79c9320319360a9d7a3b995d68b8c0f3c2bb
+    platform: linux/amd64
+    pull_policy: never
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: db
+      MB_DB_PORT: "5432"
+      MB_DB_DBNAME: gbcw_day5_metabase
+      MB_DB_USER: gbcw_day5_mb_app
+      MB_DB_PASS_FILE: /run/secrets/metabase_db_password
+      MB_ANON_TRACKING_ENABLED: "false"
+      MB_CHECK_FOR_UPDATES: "false"
+      MB_DISABLE_LEGACY_STARTUP_ENCRYPTION: "true"
+      JAVA_TIMEZONE: UTC
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export MB_ENCRYPTION_SECRET_KEY="$$(cat /run/secrets/metabase_encryption_key)"
+        : "$${MB_ENCRYPTION_SECRET_KEY:?Missing Metabase encryption key}"
+        exec /app/run_metabase.sh
+    ports: ["127.0.0.1:5305:3000"]
+    secrets: [metabase_db_password, metabase_encryption_key]
+    networks:
+      backend:
+      frontend:
+        gw_priority: 1
+
+volumes:
+  pgdata:
+    name: gbcw-day5-i02_pgdata
+
+networks:
+  backend:
+    name: gbcw-day5-i02_backend
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.251.53.0/28
+  frontend:
+    name: gbcw-day5-i02_frontend
+    driver: bridge
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.host_binding_ipv4: "127.0.0.1"
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.enable_icc: "false"
+    ipam:
+      config:
+        - subnet: 10.199.253.0/28
+
+secrets:
+  bootstrap_password:
+    file: ${DAY5_SECRET_DIR:?Set a private secret directory}/bootstrap-password
+  metabase_db_password:
+    file: ${DAY5_SECRET_DIR:?Set a private secret directory}/metabase-db-password
+  metabase_encryption_key:
+    file: ${DAY5_SECRET_DIR:?Set a private secret directory}/metabase-encryption-key
