@@ -1,0 +1,9 @@
+# Source notices for the prepared science code
+
+No input datasets, plots, logos, report pages, raw API responses, dependency wheels or container images are bundled. The exact code encodes the recorded transforms. Apply the appropriate credits beside any separately approved output or data artifact.
+
+- **Electricity API.** National carbon intensity and generation-mix data from the National Energy System Operator Carbon Intensity API, CC BY 4.0. Project transforms include UTC selection, half-hour alignment, weighted aggregation and comparison. Provider-described Actual is an estimate based on metered generation. [NESO Carbon Intensity API](https://www.carbonintensity.org.uk/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- **NESO portal datasets.** Confirm the exact dataset used by any exported artifact. The NESO Data Portal historic generation mix CSV has a separate dataset-specific open licence and attribution requirement. The archived API material and this CSV have distinct provenance. [NESO history dataset](https://www.neso.energy/data-portal/historic-generation-mix) · [NESO Open Licence](https://www.neso.energy/data-portal/neso-open-licence)
+- **Weather.** Weather forecast data by Open-Meteo, CC BY 4.0. Apply the provider link near use, identify project transformations and retain applicable upstream notices. Hosted API usage terms, including conditions on the no-cost tier, apply separately. [Open-Meteo licence and source credits](https://open-meteo.com/en/licence) · [Hosted terms](https://open-meteo.com/en/terms)
+- **Software.** The exact scientific code imports the standard library and requires a separately installed PyArrow with its applicable licence and bundled notices. The figure generator invokes rsvg-convert. Use the appropriate publisher notices and review dependencies separately if distributing executables, wheels, container images or package contents. No project-wide licence is granted by this notice.
+
